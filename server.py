@@ -22,8 +22,8 @@ if sys.version_info < (3, 9):
     sys.exit(1)
 
 APP_NAME = "AppData 磁盘清理助手"
-APP_VERSION = "2.3.0"
-BUILD = "2026-11-14"
+APP_VERSION = "2.4.0"
+BUILD = "2026-11-29"
 
 import cli  # noqa: E402  —— 1.6 命令行入口（顶层导入确保 PyInstaller 收进包）
 from core import (  # noqa: E402
@@ -585,16 +585,24 @@ class Handler(BaseHTTPRequestHandler):
         st, out = guide.build_guide(body.get("path"))
         return self._json(out, st)
 
-    # ---------- 多根目录（1.9）----------
+    # ---------- 多根目录（1.9；2.4 起支持跨盘根）----------
     def _roots_list(self):
         """视图：内置默认根恒排第一，用户登记根随后。"""
-        items = [{"path": DEFAULT_ROOT, "label": "AppData（默认）", "default": True}]
+        items = [
+            {
+                "path": DEFAULT_ROOT,
+                "label": "AppData（默认）",
+                "default": True,
+                "outsideHome": False,
+            }
+        ]
         for r in CFG.get("roots") or []:
             items.append(
                 {
                     "path": r["path"],
                     "label": r.get("label") or os.path.basename(r["path"]),
                     "default": False,
+                    "outsideHome": not inside(USER_HOME, r["path"]),
                 }
             )
         return items
@@ -686,8 +694,8 @@ class Handler(BaseHTTPRequestHandler):
         if raw_root not in (None, "") and not isinstance(raw_root, str):
             return self._json({"error": "root 必须是字符串路径"}, 400)
         root = os.path.abspath(raw_root or DEFAULT_ROOT)
-        if not inside(USER_HOME, root):
-            return self._json({"error": "只允许扫描当前用户目录下的路径"}, 403)
+        if not roots_mod.scan_allowed(root, USER_HOME, [r["path"] for r in CFG.get("roots") or []]):
+            return self._json({"error": "只允许扫描当前用户目录或已登记的常用根目录下的路径"}, 403)
         if not os.path.isdir(root):
             return self._json({"error": "目录不存在"}, 400)
 

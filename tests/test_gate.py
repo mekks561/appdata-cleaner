@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cli  # noqa: E402
 from core import autoclean, config, rules  # noqa: E402
+from core import roots as roots_mod
 from core.fsutil import inside  # noqa: E402
 from tests.common import Checker  # noqa: E402
 
@@ -167,6 +168,8 @@ def _fake_app(tmp):
         STATE = _State()
         scan = _Scan()
         inside = staticmethod(inside)
+        CFG = {"roots": []}
+        roots_mod = roots_mod
 
         def plan_oneclick(self):
             return ([{"p": os.path.join(tmp, "Local", "Temp"), "s": 1024, "level": "safe"}], None)

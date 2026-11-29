@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""1.9 多根目录：校验矩阵、增删改闭环、旧配置兼容、零回归。
+"""1.9 多根目录 + 2.4 跨盘根：校验矩阵、增删改闭环、旧配置兼容、零回归。
 
 分层：
   单元 —— core/roots.py 的路径/标签校验矩阵（不起服务）；
+          2.4 跨盘：盘型注入、其它用户目录、scan_allowed 放行矩阵；
   API  —— 三个端点闭环、持久化、默认根不可删、超限；
+          2.4 跨盘：固定磁盘临时目录登记 → 扫描 → 删除登记 → 403；
   兼容 —— 旧 config 缺 roots、/api/config 不带 roots 不清空、
            /api/scan 传未登记路径仍可用（§2 四条契约）。
 
@@ -12,7 +14,10 @@ API 段会修改 CFG["roots"]：开头整份配置快照，finally 恢复。
 """
 
 import os
+import shutil
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -29,6 +34,31 @@ def _mk(name):
     d = os.path.join(SANDBOX_ROOTS, name)
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def _wait_idle(timeout=30.0):
+    """等后台扫描结束，避免下一次 /api/scan 撞上 409。"""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        _st, stt = get("/api/scan/status")
+        if not stt.get("running"):
+            return
+        time.sleep(0.1)
+
+
+def _second_fixed_drive():
+    """返回一块本机可用的第二固定磁盘根（如 D:\\）；没有则返回 None。
+
+    真机 D 盘闭环用；CI runner 通常也有第二块固定盘，没有时该段显式跳过。
+    """
+    sysdrive = (os.environ.get("SystemDrive") or "C:").upper().rstrip(":")
+    for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
+        if letter == sysdrive:
+            continue
+        drive = letter + ":\\"
+        if os.path.isdir(drive) and roots_mod._drive_type(drive) == roots_mod.DRIVE_FIXED:
+            return drive
+    return None
 
 
 # ---------------- 单元：校验矩阵 ----------------
@@ -66,6 +96,43 @@ def test_unit(c):
     c.ok("label 去控制字符且限长", r["label"] == "ab" + "x" * 30, r["label"])
     r, err = roots_mod.validate_item(good, HOME, [DEFAULT])
     c.eq("label 缺省取目录名", r["label"], "Alpha")
+
+    # 2.4 跨盘根：home 外 + 固定磁盘 → 放行；其它盘型 / 其它用户目录 → 拒绝
+    cross = _mk("CrossHome")
+    fake_home = "Z:\\Users\\nobody"
+
+    def fixed(_p):
+        return roots_mod.DRIVE_FIXED
+
+    r, err = roots_mod.validate_item(cross, fake_home, [], None, drive_type=fixed)
+    c.ok("home 外固定磁盘 → 放行", r is not None and err is None, err)
+    for label, dt in (
+        ("网络盘", 4),
+        ("可移动盘", 2),
+        ("光驱", 5),
+        ("RAM 盘", 6),
+        ("取不到盘型", -1),
+    ):
+        r, err = roots_mod.validate_item(
+            cross, fake_home, [], None, drive_type=lambda _p, _d=dt: _d
+        )
+        c.ok("拒绝：" + label, r is None and "固定磁盘" in (err or ""), err)
+    other_user = os.path.join(os.path.dirname(HOME), "Public")
+    _, err = roots_mod.validate_item(other_user, HOME, [])
+    c.ok("拒绝：其它用户目录", "其它用户目录" in (err or ""), err)
+
+    # scan_allowed：home 内任意路径 / 已登记根及其子目录
+    reg = os.path.join("D:\\", "adc_scan_reg")
+    c.ok("scan_allowed：home 内", roots_mod.scan_allowed(os.path.join(SANDBOX, "x"), HOME, []))
+    c.ok("scan_allowed：home 自身", roots_mod.scan_allowed(HOME, HOME, []))
+    c.ok("scan_allowed：登记根自身", roots_mod.scan_allowed(reg, HOME, [reg]))
+    c.ok(
+        "scan_allowed：登记根子目录",
+        roots_mod.scan_allowed(os.path.join(reg, "sub"), HOME, [reg]),
+    )
+    c.ok("scan_allowed：未登记 home 外", not roots_mod.scan_allowed("D:\\other", HOME, [reg]))
+    c.ok("scan_allowed：穿越路径", not roots_mod.scan_allowed("D:\\a\\..\\b", HOME, [reg]))
+    c.ok("scan_allowed：UNC", not roots_mod.scan_allowed("\\\\srv\\share", HOME, [reg]))
 
     # 重复 / 嵌套
     _, err = roots_mod.validate_item(good, HOME, [DEFAULT, good])
@@ -168,10 +235,36 @@ def test_api(c):
         # 兼容：/api/scan 传「未登记」的 home 内路径仍可扫
         st, r = post("/api/scan", {"root": b, "maxDepth": 2, "hotMB": 1, "bigMB": 5})
         c.eq("未登记根扫描未被拒绝", st, 200, r)
+        _wait_idle()
+
+        # 2.4 跨盘根：固定磁盘临时目录 → 登记 → 扫描 → 删除登记 → 403
+        xdrive = _second_fixed_drive()
+        if xdrive is None:
+            print("   · 本机无第二块固定磁盘，跳过跨盘 API 闭环")
+        else:
+            # 上一段已登记满 8 个，先清空（默认根仍恒在）再测跨盘
+            st, _r = post("/api/config", dict(orig, roots=[]))
+            c.eq("前置：清空根表", st, 200)
+            xdir = tempfile.mkdtemp(prefix="adc_qa_root_", dir=xdrive)
+            try:
+                st, r = post("/api/roots/add", {"path": xdir, "label": "跨盘"})
+                c.eq("跨盘 add → 200", st, 200, r)
+                c.ok(
+                    "outsideHome 标记为真",
+                    any(x["path"] == xdir and x.get("outsideHome") for x in r.get("roots", [])),
+                    r,
+                )
+                st, r = post("/api/scan", {"root": xdir, "maxDepth": 1, "hotMB": 1, "bigMB": 5})
+                c.eq("已登记跨盘根可扫 → 200", st, 200, r)
+                _wait_idle()
+                st, r = post("/api/roots/remove", {"path": xdir})
+                c.eq("删除跨盘登记 → 200", st, 200, r)
+                st, r = post("/api/scan", {"root": xdir})
+                c.eq("未登记跨盘根 → 403", st, 403, r)
+            finally:
+                shutil.rmtree(xdir, ignore_errors=True)
     finally:
         post("/api/config", dict(orig, roots=orig_roots))
-        import shutil
-
         shutil.rmtree(SANDBOX_ROOTS, ignore_errors=True)
     _st, fin = get("/api/config")
     c.eq("配置快照还原", fin["config"]["roots"], orig_roots)

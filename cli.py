@@ -48,7 +48,7 @@ def build_parser(version):
     g.add_argument("--dry-run", action="store_true", help="列出将清理的安全缓存项，不删除")
     g.add_argument("--oneclick", action="store_true", help="执行一键清理（必须同时给 --yes）")
     p.add_argument("--yes", action="store_true", help="显式确认执行删除；缺省时不删")
-    p.add_argument("--root", help="扫描根目录，必须位于当前用户目录内")
+    p.add_argument("--root", help="扫描根目录：当前用户目录内，或已登记的常用根")
     p.add_argument("--max-depth", type=int, default=3, help="扫描深度 1-6（默认 3）")
     p.add_argument("--fresh", action="store_true", help="强制全量扫描，不复用快照")
     p.add_argument("--hot-mb", type=float, default=50, help="热点阈值 MB（默认 50）")
@@ -247,9 +247,15 @@ def run_cli(argv, app):
         )
 
     root = os.path.abspath(args.root or app.DEFAULT_ROOT)
-    if not app.inside(app.USER_HOME, root):
+    registered = [r["path"] for r in app.CFG.get("roots") or []]
+    if not app.roots_mod.scan_allowed(root, app.USER_HOME, registered):
         return _fail(
-            args, ver, action, root, "只允许扫描当前用户目录下的路径：%s" % root, EXIT_OUTSIDE
+            args,
+            ver,
+            action,
+            root,
+            "只允许扫描当前用户目录或已登记的常用根目录下的路径：%s" % root,
+            EXIT_OUTSIDE,
         )
     if not os.path.isdir(root):
         return _fail(args, ver, action, root, "目录不存在：%s" % root, EXIT_INVALID)

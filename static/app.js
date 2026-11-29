@@ -101,7 +101,12 @@ function renderNet(){
   const used = state.diskTotal - state.diskFree;
   const pct = (used / state.diskTotal * 100).toFixed(1);
   $("#netinfo").innerHTML =
-    `C 盘 已用 <b>${fmt(used)}</b> / ${fmt(state.diskTotal)}（${pct}%）<br>可用 <b>${fmt(state.diskFree)}</b>`;
+    `${driveLabel(state.root)} 已用 <b>${fmt(used)}</b> / ${fmt(state.diskTotal)}（${pct}%）<br>可用 <b>${fmt(state.diskFree)}</b>`;
+}
+
+function driveLabel(root){
+  const m = /^([A-Za-z]):/.exec(root || "");
+  return m ? m[1].toUpperCase() + " 盘" : "磁盘";
 }
 
 /* ---------- 多根目录（1.9）：登记只是快捷方式，不放宽任何校验 ---------- */
@@ -125,7 +130,7 @@ function renderRoots(home){
       <span class="p" title="${esc(x.path)}">${esc(x.path)}</span>
       ${x.default
         ? '<span class="tag protected">内置</span>'
-        : `<button class="btn ghost" data-rootremove="${esc(x.path)}">删除</button>`}
+        : `${x.outsideHome ? '<span class="tag suspect">跨盘</span>' : ''}<button class="btn ghost" data-rootremove="${esc(x.path)}">删除</button>`}
     </div>`).join("") || '<div class="lrow">暂无登记的根目录</div>';
 }
 
