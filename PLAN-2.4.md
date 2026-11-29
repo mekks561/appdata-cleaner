@@ -1,6 +1,6 @@
 # PLAN-2.4 — 跨盘扫描根（自定义根出用户目录）
 
-> 状态：**M0–M4 实施完成**（2026-11-29）；版本 2.4.0 已贯通并通过门禁，产物已本地构建；未打 tag / 未发布 Release（按本次任务范围未执行远端发版）
+> 状态：**已发布 v2.4.0**（2026-11-29）；版本 2.4.0 已贯通并通过门禁，tag/Release 与 3 个资产已完成下载回环校验
 > 承接：`PLAN-1.9.md` §3 决策 1「跨盘根待用户确认」、`PLAN-2.0.md` §6、`PLAN-2.2.md` §2、`PLAN-2.3.md` §6
 > 版本规则：次版本依次递增、不跳号（`PLAN-1.5.md` §1）→ 本版 **2.4.0**
 
@@ -163,4 +163,15 @@
 - `release_gate.py` **C1–C7 7/7**；`--self-test` **17/17**。
 - 无头服务 `/api/info` 返回 `version=2.4.0`、`build=2026-11-29`；`node --check static/app.js` 通过。
 - 双形态 `--version` 均为 `AppDataCleaner v2.4.0`；`dist/release.json` 为 v2.4.0 / 2 个产物。
-- 未执行：git commit/tag、GitHub Release 与远端 CI（任务未要求发版）。
+
+### 8.2 发版载体（2026-11-29）
+
+- tag `v2.4.0` → 提交 `ecaceae`（main，2026-11-29）；CI `46240941725` **success**。
+- Release `https://github.com/mekks561/appdata-cleaner/releases/tag/v2.4.0`（非 draft、非 prerelease）。
+- Release 资产 **3 个**，均已完成下载回环校验（大小与 SHA256 与本地一致）：
+
+| 资产 | 大小（字节） | SHA256 |
+|---|---|---|
+| `AppDataCleaner.exe` | 14,132,057 | `23dd58c0a16fa2105577b8a68c01f1b65f15edf76af481ddcf398f57a8d5901e` |
+| `AppDataCleaner-Setup-2.4.0.exe` | 13,435,585 | `b4f163dac4e8e27ceb390466c3709ce1fed72c67f2dee879aa55239e536fa7c9` |
+| `release.json` | 422 | `190faf04b2bd6d9af6990d797b71b9659a4796c506248aed5a0237b4d478789c` |
