@@ -381,6 +381,9 @@ def preview_rows(paths, root):
                     "level": "protected",
                     "deletable": False,
                     "note": "",
+                    "rule": "",
+                    "ruleSource": "none",
+                    "vendor": "",
                     "blocked": True,
                     "msg": "路径不在扫描目录内，已拒绝",
                 }
@@ -394,6 +397,9 @@ def preview_rows(paths, root):
                     "level": "protected",
                     "deletable": False,
                     "note": "",
+                    "rule": "",
+                    "ruleSource": "none",
+                    "vendor": "",
                     "blocked": True,
                     "msg": "路径已不存在",
                 }
@@ -410,6 +416,9 @@ def preview_rows(paths, root):
                 "cat": info["level"],
                 "deletable": info["deletable"],
                 "note": info["note"],
+                "rule": info.get("rule") or "",
+                "ruleSource": rules.rule_source(info),
+                "vendor": info.get("vendor") or "",
                 "blocked": blocked,
                 "msg": "系统/程序数据，禁止删除" if blocked else "",
             }

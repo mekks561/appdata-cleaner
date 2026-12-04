@@ -417,5 +417,20 @@ def categorize(path):
     return classify(path)["level"]
 
 
+def rule_source(info):
+    """把 classify() 结果归成规则来源：builtin / custom / heuristic / none。
+
+    预演报告与清理确认预览共用这一个口径，避免两处各写一套判断。
+    """
+    if info.get("custom"):
+        return "custom"
+    rule = info.get("rule") or ""
+    if not rule:
+        return "none"
+    if rule.startswith("heuristic:"):
+        return "heuristic"
+    return "builtin"
+
+
 def level_text(level):
     return LEVEL_TEXT.get(level, "未知")

@@ -77,6 +77,13 @@ GUI_CTYPES_ALLOWED = re.compile(
     r"ctypes\.windll\.(?:kernel32\.GetConsoleWindow|user32\.ShowWindow)"
 )
 
+# 2.5 预演报告：只读展示模块，禁止删除/执行/写盘/令牌
+REPORT_FORBIDDEN = (
+    ("删除 API", re.compile(r"os\.(remove|unlink|rmdir|rename)|shutil\.rmtree|force_remove")),
+    ("执行/令牌", re.compile(r"exec_action|TOKENS|core\.actions")),
+    ("写盘", re.compile(r"open\([^)]*['\"][wa]")),
+)
+
 GATE_FUNCS = (
     "test_g1_only_safe",
     "test_g2_freshness",
@@ -100,6 +107,7 @@ PLAN_FILES = (
     "PLAN-2.2.md",
     "PLAN-2.3.md",
     "PLAN-2.4.md",
+    "PLAN-2.5.md",
 )
 
 
@@ -205,6 +213,14 @@ def check_static_security(root):
         if hit:
             bad.append("%s 命中禁用 token：%s" % (label, ", ".join(hit)))
     try:
+        rep = _read(root, "core/report.py")
+    except OSError:
+        bad.append("core/report.py 缺失")
+    else:
+        hit = [name for name, pat in REPORT_FORBIDDEN if pat.search(rep)]
+        if hit:
+            bad.append("预演报告零删除面被破坏：%s" % ", ".join(hit))
+    try:
         g = _read(root, "core/guide.py")
     except OSError:
         bad.append("core/guide.py 缺失")
@@ -225,7 +241,10 @@ def check_static_security(root):
         bad_ctypes = [u for u in ctype_uses if not GUI_CTYPES_ALLOWED.search(u)]
         if bad_ctypes:
             bad.append("GUI 壳 ctypes 越界：%s" % ", ".join(sorted(set(bad_ctypes))))
-    return (not bad), (bad or ["cli.py / autoclean.py / guide.py / gui.py 静态安全面干净"])
+    return (
+        not bad,
+        (bad or ["cli.py / autoclean.py / report.py / guide.py / gui.py 静态安全面干净"]),
+    )
 
 
 # ---------------- C4 文档同步 ----------------
@@ -410,6 +429,7 @@ def _skeleton(root):
         "tests/test_release_gate.py": "def run():\n    return True\n",
         "cli.py": "# thin cli, no deletion\n",
         "core/autoclean.py": "# scheduler, no deletion\n",
+        "core/report.py": "# read-only rehearsal report\n",
         "core/guide.py": "# static guidance only\n",
         "core/gui.py": "# window shell, no deletion\n",
     }

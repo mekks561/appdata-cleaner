@@ -11,7 +11,7 @@
 
   <header>
     <div class="brand"><span class="logo">C</span>AppData 磁盘清理助手
-      <button class="ver" id="verBtn" title="查看版本与运行环境">v2.4.0</button>
+      <button class="ver" id="verBtn" title="查看版本与运行环境">v2.5.0</button>
     </div>
     <div class="spacer"></div>
     <div class="netinfo" id="netinfo"></div>
@@ -106,6 +106,7 @@
         </div>
         <div class="spacer"></div>
         <button class="btn ghost" id="btnBigView" style="display:none" title="在文件列表与扩展名聚合之间切换">按扩展名聚合</button>
+        <button class="btn ghost" id="btnRehearsal" title="清理前预演：逐项显示命中规则、风险等级、体积与处理方式，可导出 CSV/JSON">预演报告</button>
         <button class="btn ghost" id="btnExport" title="导出当前筛选后的可见行">导出 CSV</button>
       </div>
 
@@ -371,6 +372,40 @@
       <span id="pvHint" style="margin-right:auto;font-size:12px;color:var(--muted)"></span>
       <button class="btn" data-close="maskPreview">取消</button>
       <button class="btn danger" id="btnDoClean" disabled>确认执行</button>
+    </footer>
+  </div>
+</div>
+
+<div class="mask" id="maskRehearsal">
+  <div class="modal" style="max-width:980px">
+    <header><h2>清理预演报告</h2><button class="close" data-close="maskRehearsal">×</button></header>
+    <div class="body">
+      <div class="warnbox amber" id="rhWarn" style="display:none"></div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+        <div class="field"><label>预演范围</label>
+          <select class="txt" id="rhScope" style="width:auto">
+            <option value="selection">仅选中项</option>
+            <option value="scan">整份扫描</option>
+          </select></div>
+        <div class="field"><label>计划处理方式（仅展示，不执行）</label>
+          <select class="txt" id="rhMode" style="width:auto">
+            <option value="recycle">移入回收站（默认）</option>
+            <option value="move">移动到目标文件夹</option>
+            <option value="permanent">永久删除</option>
+          </select></div>
+        <div id="rhSummary" style="font-size:12.5px;color:var(--muted);line-height:1.8;padding-bottom:2px"></div>
+      </div>
+      <div id="rhTable" style="max-height:44vh;overflow:auto;border:1px solid var(--border);border-radius:9px"></div>
+      <div class="hint" style="font-size:12px;color:var(--muted);line-height:1.75;margin-top:10px">
+        预演<b>只读</b>，不会删除任何文件；真正执行请使用「预览并清理」，届时会重新校验路径与体积。
+        体积与等级来自当前扫描快照，命中规则按当前生效规则重新判定。
+      </div>
+    </div>
+    <footer>
+      <span id="rhHint" style="margin-right:auto;font-size:12px;color:var(--muted)"></span>
+      <button class="btn" data-close="maskRehearsal">关闭</button>
+      <button class="btn ghost" id="btnRhCsv">导出 CSV</button>
+      <button class="btn ghost" id="btnRhJson">导出 JSON</button>
     </footer>
   </div>
 </div>

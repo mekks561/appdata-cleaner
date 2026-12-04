@@ -34,6 +34,7 @@ const state = {
   lastManifest: "",
   config: null, configLoaded: false,
   oneclick: null,
+  rehearsal: null,
   dup: { groups: [], loaded: false, chosen: new Set(), keep: {}, partial: false, busy: false },
   bigView: "file",
 };
@@ -674,6 +675,7 @@ async function openPreview(){
         <span class="s">${fmt(row.s)}</span>
         <span class="p" title="${esc(row.p)}">${esc(row.p)}</span>
         <span class="tag ${info.cls}">${info.text}</span>
+        <span class="rulechip" title="命中规则（${esc(row.ruleSource || "none")}）">${esc(row.rule || "未命中规则")}${row.ruleSource === "custom" ? "（自定义）" : ""}</span>
         ${row.note ? `<span class="note" title="${esc(row.note)}">${esc(row.note)}</span>` : ""}
         ${row.blocked ? '<span class="errmsg">禁止</span>' : ""}
       </div>`;
@@ -883,6 +885,106 @@ function renderHistory(){
       <td>${undo}</td>
     </tr>`;
   }).join("");
+}
+
+/* ---------- 清理前预演报告（2.5）：只读，不签发令牌 ---------- */
+const RULE_SOURCE_TEXT = { builtin: "内置", custom: "自定义", heuristic: "启发式", none: "未命中" };
+
+function rhBody(format){
+  const scope = $("#rhScope").value;
+  return {
+    paths: scope === "selection" ? Array.from(state.selected.keys()) : null,
+    mode: $("#rhMode").value,
+    format: format || "json",
+  };
+}
+
+async function openRehearsal(){
+  if (!state.scanned) return toast("请先扫描");
+  state.rhScope = state.selected.size ? "selection" : "scan";
+  $("#rhScope").value = state.rhScope;
+  $("#rhScope").querySelector('option[value="selection"]').disabled = state.selected.size === 0;
+  $("#rhMode").value = "recycle";
+  $("#maskRehearsal").classList.add("on");
+  await loadRehearsal();
+}
+
+async function loadRehearsal(){
+  const r = await api("/api/rehearsal", rhBody("json"));
+  state.rehearsal = r;
+  renderRehearsal(r);
+}
+
+function renderRehearsal(r){
+  const s = r.summary || {};
+  $("#rhSummary").innerHTML =
+    `候选 <b>${s.count || 0}</b> 项 · 合计 <b>${fmt(s.totalBytes)}</b>` +
+    ` · 可清理 <b>${s.deletableCount || 0}</b> 项 / ${fmt(s.deletableBytes)}` +
+    (s.blockedCount ? ` · <span style="color:var(--danger)">受保护/越界 ${s.blockedCount} 项</span>` : "") +
+    ` · 走回收站 <b>${s.trashCount || 0}</b> 项 / ${fmt(s.trashBytes)}`;
+
+  const w = $("#rhWarn");
+  const warns = r.warnings || [];
+  w.style.display = warns.length ? "block" : "none";
+  w.innerHTML = warns.map(esc).join("<br>");
+
+  const rows = r.rows || [];
+  $("#rhHint").textContent = r.truncated && r.truncated.truncated
+    ? `候选共 ${r.truncated.total} 项，仅展示 ${r.truncated.shown} 项`
+    : "";
+  if (!rows.length){
+    $("#rhTable").innerHTML = '<div class="empty-state" style="padding:24px 0">没有可预演的候选项目</div>';
+    return;
+  }
+  $("#rhTable").innerHTML =
+    '<table class="rh-table"><thead><tr>' +
+      '<th>路径</th><th style="width:82px">体积</th><th style="width:78px">风险等级</th>' +
+      '<th style="width:150px">命中规则</th><th style="width:176px">处理方式</th>' +
+      '<th style="width:56px">回收站</th><th style="width:220px">说明</th>' +
+    '</tr></thead><tbody>' +
+    rows.map(x => {
+      const info = lv(x);
+      return `<tr class="${x.blocked ? "blocked" : ""}">
+        <td><div class="pth" title="${esc(x.path)}">${esc(x.path)}</div>${x.blocked ? `<div class="errmsg">${esc(x.reason || "禁止删除")}</div>` : ""}</td>
+        <td style="text-align:right;white-space:nowrap">${fmt(x.size)}</td>
+        <td><span class="tag ${info.cls}">${info.text}</span></td>
+        <td><span class="rule">${esc(x.rule || "—")}</span><br><span style="color:var(--muted);font-size:11px">${esc(RULE_SOURCE_TEXT[x.ruleSource] || x.ruleSource || "")}</span></td>
+        <td>${esc(x.actionText || "")}</td>
+        <td>${x.trash ? "是" : "否"}</td>
+        <td style="color:var(--muted);font-size:11.5px">${esc(x.note || "")}</td>
+      </tr>`;
+    }).join("") +
+    "</tbody></table>";
+}
+
+async function exportRehearsal(format){
+  try {
+    const resp = await fetch("/api/rehearsal", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(rhBody(format)),
+    });
+    if (!resp.ok){
+      let j = {};
+      try { j = await resp.json(); } catch(_){}
+      throw new Error(j.error || ("HTTP " + resp.status));
+    }
+    const blob = await resp.blob();
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+    const m = /filename="([^"]+)"/i.exec(resp.headers.get("Content-Disposition") || "");
+    const name = m ? m[1] : `appdata-rehearsal-${stamp}.${format}`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    toast(`已导出 ${name}`);
+  } catch(e){
+    toast("导出失败：" + e.message);
+  }
 }
 
 /* ---------- 导出 CSV（R10） ---------- */
@@ -1534,6 +1636,11 @@ $("#verBtn").addEventListener("click", openAbout);
 $("#btnPreview").addEventListener("click", openPreview);
 $("#btnPreview2").addEventListener("click", openPreview);
 $("#btnExport").addEventListener("click", exportCSV);
+$("#btnRehearsal").addEventListener("click", () => openRehearsal().catch(e => toast(e.message)));
+$("#rhScope").addEventListener("change", () => loadRehearsal().catch(e => toast(e.message)));
+$("#rhMode").addEventListener("change", () => loadRehearsal().catch(e => toast(e.message)));
+$("#btnRhCsv").addEventListener("click", () => exportRehearsal("csv"));
+$("#btnRhJson").addEventListener("click", () => exportRehearsal("json"));
 $("#btnBigView").addEventListener("click", toggleBigView);
 $("#btnClearSel").addEventListener("click", () => {
   state.selected.clear();

@@ -22,8 +22,8 @@ if sys.version_info < (3, 9):
     sys.exit(1)
 
 APP_NAME = "AppData 磁盘清理助手"
-APP_VERSION = "2.4.0"
-BUILD = "2026-11-29"
+APP_VERSION = "2.5.0"
+BUILD = "2026-12-04"
 
 import cli  # noqa: E402  —— 1.6 命令行入口（顶层导入确保 PyInstaller 收进包）
 from core import (  # noqa: E402
@@ -33,6 +33,7 @@ from core import (  # noqa: E402
     dupfind,
     guide,
     history,
+    report,
     rulepkg,
     rules,
     scan,
@@ -41,7 +42,8 @@ from core import gui as gui_mod  # noqa: E402  —— 2.1 桌面窗口薄壳（�
 from core import roots as roots_mod  # noqa: E402  —— 1.9 多根校验单点
 from core.dupfind import DUP  # noqa: E402
 from core.errors import classify_error  # noqa: E402
-from core.fsutil import dir_usage, inside, safe_path  # noqa: E402
+from core.fsutil import dir_usage, inside, safe_path, tree_size  # noqa: E402
+from core.fsutil import key as fs_key  # noqa: E402
 from core.store import STATE, TOKENS  # noqa: E402
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -201,6 +203,52 @@ def collect_safe_items():
     return items
 
 
+# ---- 2.5 预演报告：候选枚举（只读；体积优先取扫描快照） ----
+REHEARSAL_SIZE_BUDGET_MS = 1500
+
+
+def _rehearsal_scan_items(res):
+    """整份预演：hot + big + 一键清理 safe 清单，按路径去重。"""
+    seen = set()
+    items = []
+
+    def add(p, s):
+        k = fs_key(p or "")
+        if not k or k in seen:
+            return
+        seen.add(k)
+        items.append({"path": p, "size": s})
+
+    for h in res.get("hot") or ():
+        add(h.get("p"), h.get("s"))
+    for b in res.get("big") or ():
+        add(b.get("p"), b.get("s"))
+    for it in collect_safe_items() or ():
+        add(it.get("p"), it.get("s"))
+    return items
+
+
+def _rehearsal_selection_items(paths):
+    """选中态：体积优先查扫描树索引；未命中再按总预算补算，超时标未知。"""
+    idx = _tree_index()
+    deadline = time.time() + REHEARSAL_SIZE_BUDGET_MS / 1000.0
+    seen = set()
+    items = []
+    for p in paths:
+        k = fs_key(p)
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        size = idx.get(k)
+        if size is None and time.time() < deadline:
+            try:
+                size = tree_size(p, deadline)
+            except Exception:
+                size = None
+        items.append({"path": p, "size": size})
+    return items
+
+
 def plan_oneclick():
     """一键清理的清单单点：从扫描树枚举 safe 项 + 二次复核 level。
 
@@ -336,12 +384,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     # ---------- 响应 ----------
-    def _send(self, code, raw, ctype):
+    def _send(self, code, raw, ctype, headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         try:
             self.wfile.write(raw)
@@ -541,6 +591,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_list(body)
         if u.path == "/api/preview":
             return self._post_preview(body)
+        if u.path == "/api/rehearsal":
+            return self._post_rehearsal(body)
         if u.path == "/api/exec":
             return self._post_exec(body)
         if u.path == "/api/undo":
@@ -738,6 +790,61 @@ class Handler(BaseHTTPRequestHandler):
                 "blockedCount": sum(1 for r in rows if r["blocked"]),
             }
         )
+
+    def _post_rehearsal(self, body):
+        """清理前预演报告（只读）：不签发令牌、不调用任何删除/移动动作。"""
+        raw_paths = body.get("paths")
+        if raw_paths is not None:
+            if not isinstance(raw_paths, list):
+                return self._json({"error": "paths 必须是数组"}, 400)
+            if len(raw_paths) > report.MAX_SELECTION:
+                return self._json({"error": "paths 最多 %d 条" % report.MAX_SELECTION}, 400)
+            bad = [p for p in raw_paths if not isinstance(p, str) or not p.strip() or len(p) > 4096]
+            if bad:
+                return self._json({"error": "paths 必须是非空字符串数组（单条 ≤ 4096 字符）"}, 400)
+
+        raw_mode = body.get("mode")
+        mode = "recycle" if raw_mode in (None, "") else raw_mode
+        if not isinstance(mode, str) or mode not in report.MODES:
+            return self._json({"error": "mode 只支持 recycle / move / permanent"}, 400)
+        raw_fmt = body.get("format")
+        fmt = "json" if raw_fmt in (None, "") else raw_fmt
+        if not isinstance(fmt, str) or fmt not in ("json", "csv"):
+            return self._json({"error": "format 只支持 json / csv"}, 400)
+
+        res = STATE.result()
+        if not res:
+            return self._json({"error": "还没有扫描结果"}, 404)
+
+        root = STATE.root(DEFAULT_ROOT)
+        if raw_paths is None:
+            items = _rehearsal_scan_items(res)
+            scope = "scan"
+            max_rows = report.MAX_ROWS
+        else:
+            items = _rehearsal_selection_items(raw_paths) if raw_paths else []
+            scope = "selection"
+            max_rows = report.MAX_SELECTION
+
+        rep = report.build_report(
+            res,
+            items,
+            mode=mode,
+            root=root,
+            app_version=APP_VERSION,
+            scope=scope,
+            max_rows=max_rows,
+        )
+        if fmt == "csv":
+            raw = report.to_csv(rep).encode("utf-8")
+            name = "appdata-rehearsal-%s.csv" % time.strftime("%Y%m%d-%H%M")
+            return self._send(
+                200,
+                raw,
+                "text/csv; charset=utf-8",
+                {"Content-Disposition": 'attachment; filename="%s"' % name},
+            )
+        return self._json(rep)
 
     def _post_exec(self, body):
         mode = body.get("mode") or "recycle"

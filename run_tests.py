@@ -35,6 +35,7 @@ from tests import (  # noqa: E402
     test_m3,
     test_parallel,
     test_release_gate,
+    test_report,
     test_roots,
     test_rulepkg,
     test_rules,
@@ -108,6 +109,8 @@ def main():
         results.append(test_cli.run())  # 1.6 CLI：不启服务，注入 server 模块直调
         # 2.1 GUI 启动模式：纯函数 + 静态断言，不起服务不开窗口
         results.append(test_gui.run())
+        # 2.5 预演报告：会触发一次扫描，放在最后避免结果树影响其他组
+        results.append(test_report.run())
         # 1.9 多根：会触发一次扫描，放最后避免结果树影响其他组
         results.append(test_roots.run())
         # 2.0 收口：门禁可靠性自检（不启服务、不调用完整门禁以免递归）

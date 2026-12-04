@@ -23,6 +23,7 @@ NON_OBJECT_BODIES = [
 SAFE_ENDPOINTS = [
     "/api/list",
     "/api/preview",
+    "/api/rehearsal",
     "/api/exec",
     "/api/undo",
     "/api/rules/import",
@@ -41,6 +42,9 @@ TYPE_CASES = [
     ("/api/scan", {"root": [ROOT]}),
     ("/api/list", {"path": ["x"]}),
     ("/api/preview", {"paths": "single"}),
+    ("/api/rehearsal", {"paths": "single"}),
+    ("/api/rehearsal", {"mode": 123}),
+    ("/api/rehearsal", {"format": []}),
     ("/api/config", {"rules": "x"}),
 ]
 
