@@ -200,7 +200,7 @@ python release_gate.py --self-test       # 门禁自检：构造被破坏的副�
 |---|---|
 | C1 版本一致性 | 以 `server.py: APP_VERSION` 为唯一真值，核对界面按钮、两个 bat、README 标题、CHANGELOG 首段 |
 | C2 门禁矩阵在册 | G1–G6 六条断言在位，且 `tests/` 下每个测试组都已在 `run_tests.py` 注册 |
-| C3 静态安全面 | CLI 零删除 API、调度模块零删除调用、引导模块零执行面 |
+| C3 静态安全面 | CLI 零删除 API、调度模块零删除调用、预演报告模块零删除/零令牌/零写盘、引导模块零执行面、GUI 薄壳零删除面 |
 | C4 文档同步 | 版本路线、功能编号连续、无写死的过期组数、PLAN/文件清单齐全 |
 | C5 双形态产物 | 源码形态与 onefile exe 形态的 `--version` 一致且零删除 |
 | C6 全量回归 | 调用 `run_tests.py`，退出码必须为 0 |
