@@ -321,3 +321,15 @@
 - **验收**：`python release_gate.py` 7/7 通过；`--self-test` 17/17；源码与双形态 exe `--version` 均为 `AppDataCleaner v2.5.0`。无头浏览器核验：页面 0 控制台错误，预演弹窗表头包含命中规则/风险等级/回收站，导出 JSON 成功。
 - **产物**：`dist/AppDataCleaner.exe`、`dist/AppDataCleaner-Setup-2.5.0.exe`，`dist/release.json` 版本与 SHA256 逐项一致。
 - **偏差**：无功能性偏差；`/api/rehearsal` 采用“先校验参数、再读扫描结果”的顺序，保证无扫描时畸形输入仍稳定返回 400。
+
+### 11. 发版载体（2026-12-04）
+
+- tag `v2.5.0` → 提交 `a58a769`（main，2026-12-04）；CI `47285195858` **success**。
+- Release `https://github.com/mekks561/appdata-cleaner/releases/tag/v2.5.0`（非 draft、非 prerelease）。
+- Release 资产 **3 个**，上传回环校验通过（API digest、本地文件与 `release.json` 三方 SHA256 一致）：
+
+| 资产 | 大小（字节） | SHA256 |
+|---|---|---|
+| `AppDataCleaner.exe` | 14,144,620 | `60718327915f7ba887ebcb4f36170a1859b155ff82f180079d892d00b972b516` |
+| `AppDataCleaner-Setup-2.5.0.exe` | 13,449,702 | `1a4d0d06a17c00f2b7412ab6a63cea976f3dbf435e82f42f1d95f348dbd02cb9` |
+| `release.json` | 422 | `c27453bac298cf374ffc68aa69f1b79fd4890ab07494b84659427cfd6fdb5129` |
