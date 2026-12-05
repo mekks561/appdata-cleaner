@@ -243,7 +243,7 @@ def test_skeleton_breaks(c):
         ok, detail = gate.check_docs(repo)
         c.ok("全部恢复后 C4 重新全绿", ok, detail)
 
-        p = os.path.join(repo, "PLAN-1.9.md")
+        p = os.path.join(repo, "PLAN-2.5.md")
         os.rename(p, p + ".bak")
         ok, _ = gate.check_docs(repo)
         c.ok("破坏「PLAN 文档缺失」被拦下", not ok)

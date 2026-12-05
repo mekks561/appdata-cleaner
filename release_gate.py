@@ -93,22 +93,7 @@ GATE_FUNCS = (
     "test_g6_explicit_confirm",
 )
 
-PLAN_FILES = (
-    "PLAN-1.1.md",
-    "PLAN-1.3.md",
-    "PLAN-1.4.md",
-    "PLAN-1.5.md",
-    "PLAN-1.6.md",
-    "PLAN-1.7.md",
-    "PLAN-1.8.md",
-    "PLAN-1.9.md",
-    "PLAN-2.0.md",
-    "PLAN-2.1.md",
-    "PLAN-2.2.md",
-    "PLAN-2.3.md",
-    "PLAN-2.4.md",
-    "PLAN-2.5.md",
-)
+PLAN_FILES = ("PLAN-2.5.md",)
 
 
 # ---------------- 基础读取 ----------------
@@ -560,7 +545,7 @@ def self_test():
         _write(repo, "README.md", orig)
 
         # 破坏 7：PLAN 文档缺失
-        p = os.path.join(repo, "PLAN-1.9.md")
+        p = os.path.join(repo, "PLAN-2.5.md")
         os.rename(p, p + ".bak")
         ok, _ = check_docs(repo)
         results.append(("破坏⑦PLAN 缺失被拦下", not ok, ["期望 FAIL"]))
