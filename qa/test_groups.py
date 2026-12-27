@@ -31,11 +31,13 @@ from tests import (
     test_roots,
     test_rulepkg,
     test_rules,
+    test_ruleset,
     test_warn,
 )
 
 GROUPS = [
     test_rules,
+    test_ruleset,
     test_rulepkg,
     test_guide,
     test_config,

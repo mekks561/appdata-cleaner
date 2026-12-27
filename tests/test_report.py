@@ -13,7 +13,7 @@ import os
 import time
 import urllib.request
 
-from core import report, rules
+from core import report, rules, ruleset
 from tests.common import BASE, ROOT, Checker, fresh_testdata, post, scan
 
 U = os.path.join(os.path.expanduser("~"), "AppData")
@@ -66,6 +66,23 @@ def test_build_units(c):
     c.eq("格式版本", rep["formatVersion"], 1)
     c.eq("报告行数", len(rep["rows"]), 4)
 
+    # 2.6 ruleset：报告钉死到具体规则集版本与内容指纹
+    rs = rep["ruleset"]
+    c.eq("报告含 ruleset", sorted(rs), ["builtin", "custom", "hash", "id", "updatedAt", "version"])
+    c.eq("ruleset id", rs["id"], "builtin")
+    c.ok(
+        "ruleset version 为正整数",
+        isinstance(rs["version"], int) and rs["version"] >= 1,
+        rs["version"],
+    )
+    c.ok("ruleset 合并指纹格式", str(rs["hash"]).startswith("sha256:"), rs["hash"])
+    c.eq("内置规则集版本", rs["builtin"]["version"], rs["version"])
+    c.eq("自定义条数（无自定义）", rs["custom"]["ruleCount"], 0)
+    c.eq("ruleset 与当前生效一致", rs["hash"], ruleset.info()["hash"])
+    c.eq("临时目录 ruleId", temp["ruleId"], "windows-temp")
+    c.eq("受保护目录 ruleId", ms["ruleId"], "ms-local")
+    c.eq("越界项 ruleId 为空", outside["ruleId"], "")
+
     c.eq(
         "安全缓存命中规则",
         (temp["level"], temp["rule"], temp["ruleSource"]),
@@ -110,6 +127,23 @@ def test_build_units(c):
     c.ok("过期扫描有 stale 标记", old["scan"]["stale"] is True)
     c.ok("过期有警告", any("7 天" in w for w in old["warnings"]), old["warnings"])
     c.ok("增量有警告", any("增量" in w for w in old["warnings"]), old["warnings"])
+
+
+def test_ruleset_tracks_custom(c):
+    """自定义规则变化 → 报告 ruleset 合并指纹变化；恢复后回滚。"""
+    empty = report.build_report(_result(), _items(), root=U)["ruleset"]["hash"]
+    try:
+        rules.apply_user_rules(
+            [{"segments": ["local", "mytool", "cache"], "level": "safe", "note": "x", "vendor": ""}]
+        )
+        rep = report.build_report(_result(), _items(), root=U)
+        c.eq("自定义条数同步到报告", rep["ruleset"]["custom"]["ruleCount"], 1)
+        c.ok("合并指纹随自定义变化", rep["ruleset"]["hash"] != empty, rep["ruleset"]["hash"])
+    finally:
+        rules.apply_user_rules([])
+    c.eq(
+        "恢复后指纹回滚", report.build_report(_result(), _items(), root=U)["ruleset"]["hash"], empty
+    )
 
 
 def test_csv_units(c):
@@ -168,6 +202,8 @@ def test_api(c):
     c.ok("整份预演有候选", isinstance(rep.get("rows"), list) and len(rep["rows"]) > 0)
     c.ok("报告不含 token", "token" not in rep)
     c.ok("汇总与行数一致", rep["summary"]["count"] == len(rep["rows"]))
+    c.eq("预演 ruleset 与当前生效一致", rep.get("ruleset", {}).get("hash"), ruleset.info()["hash"])
+    c.eq("预演行均带 ruleId", all("ruleId" in r for r in rep.get("rows", [])), True)
 
     st, rep2 = post(
         "/api/rehearsal",
@@ -217,10 +253,16 @@ def test_api(c):
     )
     c.eq("rule_source 空规则", rules.rule_source({"rule": "", "custom": False}), "none")
 
+    with urllib.request.urlopen(BASE + "/api/info", timeout=10) as r:
+        info = json.loads(r.read().decode("utf-8"))
+    c.ok("/api/info 带 ruleset", isinstance(info.get("ruleset"), dict), info.get("ruleset"))
+
 
 def run():
     c = Checker("清理前预演报告（只读 / CSV / 零令牌）")
+    rules.apply_user_rules([])  # 基线：确保自定义规则计数为 0
     test_build_units(c)
+    test_ruleset_tracks_custom(c)
     test_csv_units(c)
     test_report_source_readonly(c)
     test_api(c)

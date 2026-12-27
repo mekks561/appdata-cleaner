@@ -39,6 +39,7 @@ from tests import (  # noqa: E402
     test_roots,
     test_rulepkg,
     test_rules,
+    test_ruleset,
     test_warn,
 )
 from tests.common import BASE  # noqa: E402
@@ -87,6 +88,7 @@ def main():
     results = []
     try:
         results.append(test_rules.run())
+        results.append(test_ruleset.run())  # 2.6 内置规则集数据化：校验/指纹/fail-closed
         results.append(test_rulepkg.run())  # 1.7 规则包：单元 + API，快照后恢复配置
         results.append(test_guide.run())  # 1.8 解锁引导：只读端点 + 零执行面断言
         results.append(test_config.run())

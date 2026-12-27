@@ -675,7 +675,7 @@ async function openPreview(){
         <span class="s">${fmt(row.s)}</span>
         <span class="p" title="${esc(row.p)}">${esc(row.p)}</span>
         <span class="tag ${info.cls}">${info.text}</span>
-        <span class="rulechip" title="命中规则（${esc(row.ruleSource || "none")}）">${esc(row.rule || "未命中规则")}${row.ruleSource === "custom" ? "（自定义）" : ""}</span>
+        <span class="rulechip" title="命中规则（${esc(row.ruleSource || "none")}${row.ruleId ? " · " + esc(row.ruleId) : ""}）">${esc(row.rule || "未命中规则")}${row.ruleSource === "custom" ? "（自定义）" : ""}</span>
         ${row.note ? `<span class="note" title="${esc(row.note)}">${esc(row.note)}</span>` : ""}
         ${row.blocked ? '<span class="errmsg">禁止</span>' : ""}
       </div>`;
@@ -890,6 +890,21 @@ function renderHistory(){
 /* ---------- 清理前预演报告（2.5）：只读，不签发令牌 ---------- */
 const RULE_SOURCE_TEXT = { builtin: "内置", custom: "自定义", heuristic: "启发式", none: "未命中" };
 
+/* 2.6 规则集：来源 + 版本 + 内容指纹（短指纹仅用于人眼核对，完整值在 title 里） */
+function shortHash(h){
+  return String(h || "").replace(/^sha256:/, "").slice(0, 8);
+}
+function rulesetText(rs){
+  if (!rs || !rs.id) return "";
+  const b = rs.builtin || {};
+  const c = rs.custom || {};
+  const tip = `${rs.hash || ""} · 更新 ${rs.updatedAt || ""}`;
+  return `规则集 <b>${esc(rs.id)} v${esc(String(rs.version))}</b>` +
+    ` · 内置 ${esc(shortHash(b.hash))}（${esc(String(b.ruleCount ?? 0))} 条）` +
+    ` · 自定义 ${esc(String(c.ruleCount ?? 0))} 条 ${esc(shortHash(c.hash))}` +
+    ` · 合并 <span title="${esc(tip)}" style="color:var(--text)">${esc(shortHash(rs.hash))}</span>`;
+}
+
 function rhBody(format){
   const scope = $("#rhScope").value;
   return {
@@ -923,6 +938,9 @@ function renderRehearsal(r){
     (s.blockedCount ? ` · <span style="color:var(--danger)">受保护/越界 ${s.blockedCount} 项</span>` : "") +
     ` · 走回收站 <b>${s.trashCount || 0}</b> 项 / ${fmt(s.trashBytes)}`;
 
+  const rhRuleset = $("#rhRuleset");
+  if (rhRuleset) rhRuleset.innerHTML = rulesetText(r.ruleset);
+
   const w = $("#rhWarn");
   const warns = r.warnings || [];
   w.style.display = warns.length ? "block" : "none";
@@ -948,7 +966,7 @@ function renderRehearsal(r){
         <td><div class="pth" title="${esc(x.path)}">${esc(x.path)}</div>${x.blocked ? `<div class="errmsg">${esc(x.reason || "禁止删除")}</div>` : ""}</td>
         <td style="text-align:right;white-space:nowrap">${fmt(x.size)}</td>
         <td><span class="tag ${info.cls}">${info.text}</span></td>
-        <td><span class="rule">${esc(x.rule || "—")}</span><br><span style="color:var(--muted);font-size:11px">${esc(RULE_SOURCE_TEXT[x.ruleSource] || x.ruleSource || "")}</span></td>
+        <td><span class="rule">${esc(x.rule || "—")}</span><br><span class="rulemeta" title="${esc(x.ruleId || "")}">${esc(RULE_SOURCE_TEXT[x.ruleSource] || x.ruleSource || "")}${x.ruleId ? " · " + esc(x.ruleId) : ""}</span></td>
         <td>${esc(x.actionText || "")}</td>
         <td>${x.trash ? "是" : "否"}</td>
         <td style="color:var(--muted);font-size:11.5px">${esc(x.note || "")}</td>
@@ -1083,6 +1101,8 @@ async function loadConfig(){
   $("#cfgAutoHour").value = String(ac.hour ?? 12);
   loadAutoStatus();
   $("#cfgMsg").textContent = `${rules.length} 条自定义规则生效中 · 配置文件：${r.path}`;
+  const cfgRuleset = $("#cfgRuleset");
+  if (cfgRuleset) cfgRuleset.innerHTML = rulesetText(r.ruleset);
 }
 
 async function loadAutoStatus(){

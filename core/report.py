@@ -6,14 +6,15 @@
   · 判定一律复用 rules.classify() 这个唯一入口；
   · 体积与候选由调用方（server）从扫描结果枚举后传入，本模块不自己扫盘。
 
-报告只回答四个问题：命中什么规则、风险等级、多大、计划怎么处理（是否走回收站）。
+报告只回答四个问题：命中什么规则、风险等级、多大、计划怎么处理（是否走回收站），
+外加 2.6 的 `ruleset`：这份结论是按哪一版规则集、哪个内容指纹算出来的。
 真正执行仍走 /api/preview 的一次性令牌 + /api/exec，报告不能替代确认。
 """
 
 import os
 import time
 
-from . import rules
+from . import rules, ruleset
 from .fsutil import inside, key
 
 FORMAT = "appdata-cleaner-rehearsal"
@@ -129,6 +130,7 @@ def _row(item, mode, root):
         "level": info["level"],
         "levelText": rules.LEVEL_TEXT.get(info["level"], "未知"),
         "rule": info.get("rule") or "",
+        "ruleId": info.get("ruleId") or "",
         "ruleSource": rules.rule_source(info),
         "vendor": info.get("vendor") or "",
         "note": info.get("note") or "",
@@ -149,10 +151,12 @@ def build_report(
     scope="scan",
     max_rows=MAX_ROWS,
     generated_at=None,
+    ruleset_info=None,
 ):
     """组装预演报告。result 为扫描结果（只读），items 为 [{path,size}]。
 
     不读盘、不写盘、不执行；重复调用结果一致（除非扫描结果/规则变化）。
+    ruleset_info 由调用方传入同一份身份快照；缺省时现取当前生效规则集。
     """
     if mode not in MODES:
         mode = "recycle"
@@ -227,6 +231,7 @@ def build_report(
         "generatedAt": generated,
         "mode": mode,
         "scope": scope,
+        "ruleset": ruleset_info if isinstance(ruleset_info, dict) else ruleset.info(),
         "rules": {"customCount": rules.user_rule_count()},
         "scan": scan,
         "summary": {

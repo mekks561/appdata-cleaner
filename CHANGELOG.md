@@ -1,5 +1,14 @@
 # 更新记录
 
+## 2.6.0 — 2026-12-23（规则包数据化：规则来源、规则集版本与报告 ruleset）
+
+- 内置清理规则从 `core/rules.py` 剥离为随程序分发的只读数据文件 `core/data/rules-builtin.json`（`format=appdata-cleaner-ruleset`），新增 `core/ruleset.py` 负责加载、schema 校验与内容指纹；每条规则有稳定 `id`，整份规则集有语义 `version` 与 SHA256 内容指纹。
+- 预演报告新增 `ruleset` 字段（内置 `id/version/hash` + 自定义条数/指纹 + 合并指纹），每行新增 `ruleId`；`/api/info`、`/api/config` 下发 `ruleset`，规则包导出附 `rulesetHash`。`formatVersion` 仍为 1，CSV 仍为固定 13 列。
+- 规则集损坏（非法 JSON、缺少必需保护前缀、条数低于安全下限等）**拒绝启动（fail-closed）**；数据文件只读、不联网、运行时不热加载，不扩大信任边界。
+- 前端展示规则集版本与短指纹（预演弹窗、设置页），命中规则标签显示来源与 `ruleId`。
+- 新增 `tests/test_ruleset.py`（23 个测试组）；发版门禁 C3 增加规则集加载器零删除/零网络断言与数据 schema/保护覆盖/条数下限校验，C4 文件清单增加规则集模块；`PLAN_FILES` 增加 `PLAN-2.6.md`。
+- 边界：删除链路、令牌、信任边界与 G1–G6 全部不变；1.7 的自定义规则包契约冻结；隔离区索引与一键还原留给 2.7。
+
 ## 2.5.0 — 2026-12-04（清理前预演 + 可解释报告）
 
 - 新增只读端点 `/api/rehearsal` 与界面「预演报告」：逐项给出**命中规则、风险等级、体积、计划处理方式与是否走回收站**，支持整份导出 **CSV / JSON**。

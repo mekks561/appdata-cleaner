@@ -84,6 +84,27 @@ REPORT_FORBIDDEN = (
     ("写盘", re.compile(r"open\([^)]*['\"][wa]")),
 )
 
+# 2.6 规则集加载器：只读资源，禁止删除/执行/网络/写盘（不扩大信任边界）
+RULESET_FORBIDDEN = (
+    ("删除 API", re.compile(r"os\.(remove|unlink|rmdir|rename)|shutil\.rmtree|force_remove")),
+    ("执行/令牌", re.compile(r"exec_action|TOKENS|core\.actions")),
+    ("网络", re.compile(r"urllib|socket|http\.client|subprocess|requests")),
+    ("写盘", re.compile(r"open\([^)]*['\"][wa]")),
+)
+RULESET_PATH = "core/data/rules-builtin.json"
+RULESET_FORMAT = "appdata-cleaner-ruleset"
+RULESET_REQUIRED_PROTECTED = (
+    ("local", "microsoft"),
+    ("roaming", "microsoft"),
+    ("locallow", "microsoft"),
+    ("local", "programs"),
+    ("local", "packages"),
+    ("local", "connecteddevicesplatform"),
+)
+RULESET_MIN_PROTECTED = 5
+RULESET_MIN_SOFT = 15
+RULESET_LEVELS = ("safe", "suspect", "protected")
+
 GATE_FUNCS = (
     "test_g1_only_safe",
     "test_g2_freshness",
@@ -93,7 +114,7 @@ GATE_FUNCS = (
     "test_g6_explicit_confirm",
 )
 
-PLAN_FILES = ("PLAN-2.5.md",)
+PLAN_FILES = ("PLAN-2.5.md", "PLAN-2.6.md")
 
 
 # ---------------- 基础读取 ----------------
@@ -182,6 +203,68 @@ def check_gate_suite(root):
 # ---------------- C3 静态安全面 ----------------
 
 
+def _check_builtin_ruleset(root):
+    """内置规则集数据文件的 schema + 安全下限校验（stdlib 只读）。"""
+    bad = []
+    try:
+        raw = json.loads(_read(root, RULESET_PATH))
+    except OSError:
+        return ["内置规则集缺失：%s" % RULESET_PATH]
+    except ValueError as ex:
+        return ["内置规则集不是合法 JSON：%s" % ex]
+    if not isinstance(raw, dict):
+        return ["内置规则集必须是 JSON 对象"]
+    if raw.get("format") != RULESET_FORMAT:
+        bad.append("内置规则集 format 必须是 %s" % RULESET_FORMAT)
+    ver = raw.get("version")
+    if isinstance(ver, bool) or not isinstance(ver, int) or ver < 1:
+        bad.append("内置规则集 version 必须是 ≥1 的整数")
+    if not isinstance(raw.get("id"), str) or not raw["id"]:
+        bad.append("内置规则集 id 缺失")
+    rules = raw.get("rules")
+    if not isinstance(rules, list) or not rules:
+        return bad + ["内置规则集 rules 必须是非空数组"]
+    ids, segs, prot_segs = set(), set(), set()
+    prot, soft = 0, 0
+    for i, e in enumerate(rules):
+        where = "第 %d 条" % (i + 1)
+        if not isinstance(e, dict):
+            bad.append("内置规则集 %s 必须是对象" % where)
+            continue
+        if not isinstance(e.get("id"), str) or not e["id"]:
+            bad.append("内置规则集 %s id 非法" % where)
+        elif e["id"] in ids:
+            bad.append("内置规则集 id 重复：%s" % e["id"])
+        else:
+            ids.add(e["id"])
+        segs_e = e.get("segments")
+        if not isinstance(segs_e, list) or not segs_e:
+            bad.append("内置规则集 %s segments 为空" % where)
+        else:
+            key = tuple(str(s).lower() for s in segs_e)
+            if key in segs:
+                bad.append("内置规则集路径段重复：%s" % "/".join(key))
+            segs.add(key)
+        level = e.get("level")
+        if level not in RULESET_LEVELS:
+            bad.append("内置规则集 %s level 非法" % where)
+        elif level == "protected":
+            prot += 1
+            prot_segs.add(tuple(str(s).lower() for s in segs_e) if isinstance(segs_e, list) else ())
+        else:
+            soft += 1
+        if not isinstance(e.get("note"), str) or not e["note"].strip():
+            bad.append("内置规则集 %s note 缺失" % where)
+    if prot < RULESET_MIN_PROTECTED:
+        bad.append("内置规则集保护规则 %d 条，低于下限 %d" % (prot, RULESET_MIN_PROTECTED))
+    if soft < RULESET_MIN_SOFT:
+        bad.append("内置规则集可清理规则 %d 条，低于下限 %d" % (soft, RULESET_MIN_SOFT))
+    for need in RULESET_REQUIRED_PROTECTED:
+        if need not in prot_segs:
+            bad.append("内置规则集缺少必需保护规则：%s" % "/".join(need))
+    return bad
+
+
 def check_static_security(root):
     bad = []
     targets = (
@@ -206,6 +289,15 @@ def check_static_security(root):
         if hit:
             bad.append("预演报告零删除面被破坏：%s" % ", ".join(hit))
     try:
+        rs = _read(root, "core/ruleset.py")
+    except OSError:
+        bad.append("core/ruleset.py 缺失")
+    else:
+        hit = [name for name, pat in RULESET_FORBIDDEN if pat.search(rs)]
+        if hit:
+            bad.append("规则集加载器零删除/零网络面被破坏：%s" % ", ".join(hit))
+    bad.extend(_check_builtin_ruleset(root))
+    try:
         g = _read(root, "core/guide.py")
     except OSError:
         bad.append("core/guide.py 缺失")
@@ -228,7 +320,13 @@ def check_static_security(root):
             bad.append("GUI 壳 ctypes 越界：%s" % ", ".join(sorted(set(bad_ctypes))))
     return (
         not bad,
-        (bad or ["cli.py / autoclean.py / report.py / guide.py / gui.py 静态安全面干净"]),
+        (
+            bad
+            or [
+                "cli/autoclean/report/guide/gui/ruleset 静态安全面干净；"
+                "内置规则集 schema + 保护覆盖 + 条数下限通过"
+            ]
+        ),
     )
 
 
@@ -269,7 +367,15 @@ def check_docs(root):
         bad.append("缺 PLAN 文档：%s" % ", ".join(missing))
 
     # 5) 文件说明里关键模块不得漏列
-    for token in ("core/roots.py", "core/guide.py", "core/rulepkg.py", "release_gate.py"):
+    for token in (
+        "core/roots.py",
+        "core/guide.py",
+        "core/rulepkg.py",
+        "core/ruleset.py",
+        "core/data/rules-builtin.json",
+        "release_gate.py",
+        "PLAN-2.6.md",
+    ):
         if token not in rd:
             bad.append("文件说明缺 %s" % token)
 
@@ -405,7 +511,8 @@ def _skeleton(root):
             "## 使用\n\n1. 扫描\n2. 预览\n3. 执行\n\n"
             "## 命令行模式\n\n--version\n\n"
             "## 测试\n\npython run_tests.py\n\n"
-            "core/roots.py core/guide.py core/rulepkg.py release_gate.py\n" % ver
+            "core/roots.py core/guide.py core/rulepkg.py core/ruleset.py "
+            "core/data/rules-builtin.json release_gate.py PLAN-2.6.md\n" % ver
         ),
         "CHANGELOG.md": "# 更新记录\n\n## %s — 2026-11-12（收口）\n\n- x\n" % ver,
         "run_tests.py": "from tests import test_gate, test_release_gate\n"
@@ -415,11 +522,51 @@ def _skeleton(root):
         "cli.py": "# thin cli, no deletion\n",
         "core/autoclean.py": "# scheduler, no deletion\n",
         "core/report.py": "# read-only rehearsal report\n",
+        "core/ruleset.py": "# ruleset loader — 只读资源，零删除 / 零网络 / 零写盘\n",
         "core/guide.py": "# static guidance only\n",
         "core/gui.py": "# window shell, no deletion\n",
     }
     for p in PLAN_FILES:
         files[p] = "# plan\n"
+    # C3 基线：内置规则集数据文件必须满足 schema + 保护覆盖 + 条数下限
+    prot = (
+        ("local", "microsoft"),
+        ("roaming", "microsoft"),
+        ("locallow", "microsoft"),
+        ("local", "programs"),
+        ("local", "packages"),
+        ("local", "connecteddevicesplatform"),
+    )
+    rules_data = [
+        {
+            "id": "p%d" % i,
+            "segments": list(s),
+            "level": "protected",
+            "vendor": "",
+            "note": "骨架保护",
+        }
+        for i, s in enumerate(prot)
+    ]
+    rules_data += [
+        {
+            "id": "s%d" % i,
+            "segments": ["local", "sk%d" % i],
+            "level": "safe",
+            "vendor": "",
+            "note": "骨架可清理",
+        }
+        for i in range(RULESET_MIN_SOFT)
+    ]
+    files["core/data/rules-builtin.json"] = json.dumps(
+        {
+            "format": RULESET_FORMAT,
+            "version": 1,
+            "id": "builtin",
+            "updatedAt": "2026-12-23",
+            "rules": rules_data,
+        },
+        ensure_ascii=False,
+    )
     for rel, content in files.items():
         path = os.path.join(root, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -543,6 +690,22 @@ def self_test():
         ok, _ = check_docs(repo)
         results.append(("破坏⑥功能编号错乱被拦下", not ok, ["期望 FAIL"]))
         _write(repo, "README.md", orig)
+
+        # 破坏 6a：内置规则集缺少必需保护前缀 → C3 拒绝（防止静默退化）
+        rs_orig = _read(repo, RULESET_PATH)
+        data = json.loads(rs_orig)
+        data["rules"] = [r for r in data["rules"] if r.get("segments") != ["local", "microsoft"]]
+        _write(repo, RULESET_PATH, json.dumps(data, ensure_ascii=False))
+        ok, _ = check_static_security(repo)
+        results.append(("破坏⑥a规则集缺保护前缀被拦下", not ok, ["期望 FAIL"]))
+        _write(repo, RULESET_PATH, rs_orig)
+
+        # 破坏 6b：规则集加载器被注入网络/删除 → C3 拒绝
+        rpy_orig = _read(repo, "core/ruleset.py")
+        _write(repo, "core/ruleset.py", rpy_orig + "\nimport urllib.request\n")
+        ok, _ = check_static_security(repo)
+        results.append(("破坏⑥b规则集加载器注入网络被拦下", not ok, ["期望 FAIL"]))
+        _write(repo, "core/ruleset.py", rpy_orig)
 
         # 破坏 7：PLAN 文档缺失
         p = os.path.join(repo, "PLAN-2.5.md")

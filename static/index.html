@@ -11,7 +11,7 @@
 
   <header>
     <div class="brand"><span class="logo">C</span>AppData 磁盘清理助手
-      <button class="ver" id="verBtn" title="查看版本与运行环境">v2.5.0</button>
+      <button class="ver" id="verBtn" title="查看版本与运行环境">v2.6.0</button>
     </div>
     <div class="spacer"></div>
     <div class="netinfo" id="netinfo"></div>
@@ -251,6 +251,7 @@
             约束：用户 protected 优先级最高；<b>safe 无法把系统保护目录改成可删</b>（内置 protected 永远赢）；最多 64 条、每条最多 8 段。
           </div>
           <textarea class="txt" id="cfgRules" rows="7" spellcheck="false" style="font-family:Consolas,monospace;font-size:12.5px;max-width:720px"></textarea>
+          <div class="hint" id="cfgRuleset" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
           <div style="display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap">
             <button class="btn" id="btnCfgReload">放弃修改</button>
             <button class="btn primary" id="btnCfgSave">保存设置</button>
@@ -395,6 +396,7 @@
           </select></div>
         <div id="rhSummary" style="font-size:12.5px;color:var(--muted);line-height:1.8;padding-bottom:2px"></div>
       </div>
+      <div class="rh-ruleset" id="rhRuleset"></div>
       <div id="rhTable" style="max-height:44vh;overflow:auto;border:1px solid var(--border);border-radius:9px"></div>
       <div class="hint" style="font-size:12px;color:var(--muted);line-height:1.75;margin-top:10px">
         预演<b>只读</b>，不会删除任何文件；真正执行请使用「预览并清理」，届时会重新校验路径与体积。

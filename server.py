@@ -22,22 +22,30 @@ if sys.version_info < (3, 9):
     sys.exit(1)
 
 APP_NAME = "AppData 磁盘清理助手"
-APP_VERSION = "2.5.0"
-BUILD = "2026-12-04"
+APP_VERSION = "2.6.0"
+BUILD = "2026-12-23"
 
 import cli  # noqa: E402  —— 1.6 命令行入口（顶层导入确保 PyInstaller 收进包）
-from core import (  # noqa: E402
-    actions,
-    autoclean,  # noqa: E402
-    config,
-    dupfind,
-    guide,
-    history,
-    report,
-    rulepkg,
-    rules,
-    scan,
-)
+
+try:
+    from core import (  # noqa: E402
+        actions,
+        autoclean,  # noqa: E402
+        config,
+        dupfind,
+        guide,
+        history,
+        report,
+        rulepkg,
+        rules,
+        ruleset,
+        scan,
+    )
+except Exception as _ruleset_ex:  # 2.6 内置规则集损坏 → fail-closed
+    if type(_ruleset_ex).__name__ != "RulesetError":
+        raise
+    sys.stderr.write("内置规则集加载失败，已停止启动：%s\n" % _ruleset_ex)
+    sys.exit(2)
 from core import gui as gui_mod  # noqa: E402  —— 2.1 桌面窗口薄壳（延迟导入 webview）
 from core import roots as roots_mod  # noqa: E402  —— 1.9 多根校验单点
 from core.dupfind import DUP  # noqa: E402
@@ -476,6 +484,7 @@ class Handler(BaseHTTPRequestHandler):
                     "warnGB": CFG.get("warnGB", config.DEFAULTS["warnGB"]),
                     "configPath": CFG_PATH,
                     "customRules": rules.user_rule_count(),
+                    "ruleset": ruleset.info(),
                     "configWarnings": CFG_WARNINGS,
                     "takeover": "--takeover" in sys.argv[1:],
                 }
@@ -537,7 +546,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(out)
         if u.path == "/api/config":
             return self._json(
-                {"config": CFG, "path": CFG_PATH, "customRules": rules.user_rule_count()}
+                {
+                    "config": CFG,
+                    "path": CFG_PATH,
+                    "customRules": rules.user_rule_count(),
+                    "ruleset": ruleset.info(),
+                }
             )
         if u.path == "/api/roots":
             return self._get_roots()
@@ -834,6 +848,7 @@ class Handler(BaseHTTPRequestHandler):
             app_version=APP_VERSION,
             scope=scope,
             max_rows=max_rows,
+            ruleset_info=ruleset.info(),
         )
         if fmt == "csv":
             raw = report.to_csv(rep).encode("utf-8")
@@ -975,7 +990,10 @@ class Handler(BaseHTTPRequestHandler):
     def _get_rules_export(self):
         """导出当前自定义规则为规则包（浏览器直接下载 JSON 文件）。"""
         pkg = rulepkg.build_package(
-            CFG.get("rules") or [], APP_VERSION, time.strftime("%Y-%m-%dT%H:%M:%S")
+            CFG.get("rules") or [],
+            APP_VERSION,
+            time.strftime("%Y-%m-%dT%H:%M:%S"),
+            ruleset.info()["hash"],
         )
         raw = json.dumps(pkg, ensure_ascii=False, indent=2).encode("utf-8")
         self.send_response(200)

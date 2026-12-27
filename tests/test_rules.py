@@ -75,6 +75,19 @@ def run():
             got["rule"] or got["note"],
         )
 
+    # 2.6：每条分类都带稳定 ruleId（用于报告追踪到规则集条目）
+    missing = [p for p, _ in CASES if "ruleId" not in rules.classify(p)]
+    c.ok("不变式：classify 均返回 ruleId", not missing, missing[:3])
+    temp = rules.classify(U + r"\Local\Temp")
+    c.eq("内置命中规则 id 稳定", temp["ruleId"], "windows-temp")
+    c.eq("内置来源标注", rules.rule_source(temp), "builtin")
+    heur = rules.classify(U + r"\Local\SomeApp\Cache")
+    c.ok("启发式命中 id", str(heur.get("ruleId", "")).startswith("heuristic:"), heur.get("ruleId"))
+    c.eq("启发式来源标注", rules.rule_source(heur), "heuristic")
+    data = rules.classify(U + r"\Local\SomeApp\settings")
+    c.eq("未命中规则 id 为空", data.get("ruleId"), "")
+    c.eq("未命中来源标注", rules.rule_source(data), "none")
+
     # 不变式 1：protected 一律不可删
     bad = [p for p, want in CASES if want == "protected" and rules.classify(p)["deletable"]]
     c.ok("不变式：protected 全部 deletable=False", not bad, bad)

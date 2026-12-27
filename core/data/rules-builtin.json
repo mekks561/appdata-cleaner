@@ -1,0 +1,204 @@
+{
+  "format": "appdata-cleaner-ruleset",
+  "version": 1,
+  "id": "builtin",
+  "updatedAt": "2026-12-23",
+  "rules": [
+    {
+      "id": "ms-local",
+      "segments": ["local", "microsoft"],
+      "level": "protected",
+      "vendor": "Microsoft",
+      "note": "Edge、Office、商店组件的程序数据，删除会导致对应功能异常"
+    },
+    {
+      "id": "ms-roaming",
+      "segments": ["roaming", "microsoft"],
+      "level": "protected",
+      "vendor": "Microsoft",
+      "note": "系统与 Office 的用户配置，删除会丢失账户设置"
+    },
+    {
+      "id": "ms-locallow",
+      "segments": ["locallow", "microsoft"],
+      "level": "protected",
+      "vendor": "Microsoft",
+      "note": "低完整性级别的系统数据"
+    },
+    {
+      "id": "local-programs",
+      "segments": ["local", "programs"],
+      "level": "protected",
+      "vendor": "",
+      "note": "已安装程序的实体文件，删除等于卸载并可能残留快捷方式"
+    },
+    {
+      "id": "local-packages",
+      "segments": ["local", "packages"],
+      "level": "protected",
+      "vendor": "",
+      "note": "商店应用（UWP）数据，删除会导致应用重置或无法启动"
+    },
+    {
+      "id": "connected-devices",
+      "segments": ["local", "connecteddevicesplatform"],
+      "level": "protected",
+      "vendor": "Microsoft",
+      "note": "设备同步与跨设备体验数据"
+    },
+    {
+      "id": "windows-temp",
+      "segments": ["local", "temp"],
+      "level": "safe",
+      "vendor": "Windows",
+      "note": "Windows 临时目录，程序运行时产生的临时文件，可安全清理"
+    },
+    {
+      "id": "windows-crashdumps",
+      "segments": ["local", "crashdumps"],
+      "level": "safe",
+      "vendor": "Windows",
+      "note": "程序崩溃转储文件，仅用于排查故障，可安全清理"
+    },
+    {
+      "id": "nvidia-dxcache",
+      "segments": ["local", "nvidia", "dxcache"],
+      "level": "safe",
+      "vendor": "NVIDIA",
+      "note": "DirectX 着色器缓存，删除后首次进游戏会重新编译（变慢一次）"
+    },
+    {
+      "id": "nvidia-glcache",
+      "segments": ["local", "nvidia", "glcache"],
+      "level": "safe",
+      "vendor": "NVIDIA",
+      "note": "OpenGL 着色器缓存，删除后由驱动重建"
+    },
+    {
+      "id": "nvidia-computecache",
+      "segments": ["local", "nvidia", "computecache"],
+      "level": "safe",
+      "vendor": "NVIDIA",
+      "note": "CUDA 计算缓存，删除后由驱动重建"
+    },
+    {
+      "id": "amd-dxcache",
+      "segments": ["local", "amd", "dxcache"],
+      "level": "safe",
+      "vendor": "AMD",
+      "note": "DirectX 着色器缓存，删除后由驱动重建"
+    },
+    {
+      "id": "amd-glcache",
+      "segments": ["local", "amd", "glcache"],
+      "level": "safe",
+      "vendor": "AMD",
+      "note": "OpenGL 着色器缓存，删除后由驱动重建"
+    },
+    {
+      "id": "windows-d3dscache",
+      "segments": ["local", "d3dscache"],
+      "level": "safe",
+      "vendor": "Windows",
+      "note": "D3D 着色器缓存，删除后由系统重建"
+    },
+    {
+      "id": "python-pip-cache",
+      "segments": ["local", "pip", "cache"],
+      "level": "safe",
+      "vendor": "Python",
+      "note": "pip 下载缓存，删除后重新下载依赖即可"
+    },
+    {
+      "id": "npm-cache-local",
+      "segments": ["local", "npm-cache"],
+      "level": "safe",
+      "vendor": "npm",
+      "note": "npm 包缓存，删除后重新下载即可"
+    },
+    {
+      "id": "npm-cache-roaming",
+      "segments": ["roaming", "npm-cache"],
+      "level": "safe",
+      "vendor": "npm",
+      "note": "npm 包缓存，删除后重新下载即可"
+    },
+    {
+      "id": "yarn-cache",
+      "segments": ["local", "yarn", "cache"],
+      "level": "safe",
+      "vendor": "Yarn",
+      "note": "Yarn 包缓存，可安全清理"
+    },
+    {
+      "id": "electron-cache",
+      "segments": ["local", "electron", "cache"],
+      "level": "suspect",
+      "vendor": "Electron",
+      "note": "Electron 应用共用缓存，通常可清，个别应用会要求重新登录"
+    },
+    {
+      "id": "nvidia-root",
+      "segments": ["local", "nvidia"],
+      "level": "suspect",
+      "vendor": "NVIDIA",
+      "note": "含驱动安装包、NGX 模型与缓存，请展开后只清 DXCache / GLCache 子目录"
+    },
+    {
+      "id": "amd-root",
+      "segments": ["local", "amd"],
+      "level": "suspect",
+      "vendor": "AMD",
+      "note": "含驱动安装包与缓存，请展开后只清 DXCache / GLCache 子目录"
+    },
+    {
+      "id": "docker-data",
+      "segments": ["local", "docker"],
+      "level": "suspect",
+      "vendor": "Docker",
+      "note": "容器与镜像数据（wsl\\disk\\*.vhdx），删除会丢失全部容器，务必先备份"
+    },
+    {
+      "id": "tencent-roaming",
+      "segments": ["roaming", "tencent"],
+      "level": "suspect",
+      "vendor": "腾讯",
+      "note": "微信 / QQ / 企业微信的聊天记录与文件，删除不可恢复"
+    },
+    {
+      "id": "tencent-local",
+      "segments": ["local", "tencent"],
+      "level": "suspect",
+      "vendor": "腾讯",
+      "note": "腾讯系软件的本地缓存，部分目录含聊天附件"
+    },
+    {
+      "id": "tencent-wxwork",
+      "segments": ["roaming", "tencent", "wxwork"],
+      "level": "suspect",
+      "vendor": "企业微信",
+      "note": "企业微信聊天记录与文件缓存，删除后历史消息可能无法查看"
+    },
+    {
+      "id": "doubao",
+      "segments": ["local", "doubao"],
+      "level": "suspect",
+      "vendor": "豆包",
+      "note": "豆包客户端的模型与对话缓存，删除后需重新登录/下载"
+    },
+    {
+      "id": "trae",
+      "segments": ["local", "trae"],
+      "level": "suspect",
+      "vendor": "Trae",
+      "note": "Trae 编辑器的扩展与工作区缓存，删除后首次打开会重新索引"
+    },
+    {
+      "id": "sodamusic",
+      "segments": ["roaming", "sodamusic"],
+      "level": "suspect",
+      "vendor": "汽水音乐",
+      "note": "音乐缓存与播放数据，删除后需重新缓存"
+    }
+  ]
+}

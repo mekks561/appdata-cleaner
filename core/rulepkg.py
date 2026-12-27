@@ -17,13 +17,18 @@ PACKAGE_VERSION = 1
 PACKAGE_MAX_BYTES = 64 * 1024
 
 
-def build_package(rules, app_version, exported_at=None):
-    """把当前规则列表组装成导出包 dict。rules 须是已校验的 CFG["rules"]。"""
+def build_package(rules, app_version, exported_at=None, ruleset_hash=""):
+    """把当前规则列表组装成导出包 dict。rules 须是已校验的 CFG["rules"]。
+
+    rulesetHash（2.6）：仅作说明，记录导出时生效规则集的合并指纹；
+    导入端继续忽略未知字段，包格式与版本不变。
+    """
     return {
         "format": PACKAGE_FORMAT,
         "version": PACKAGE_VERSION,
         "exportedAt": exported_at or "",
         "appVersion": app_version,
+        "rulesetHash": ruleset_hash,
         "count": len(rules or []),
         "rules": list(rules or []),
     }

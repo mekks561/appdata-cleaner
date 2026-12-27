@@ -16,7 +16,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import config, rulepkg, rules  # noqa: E402
+from core import config, rulepkg, rules, ruleset  # noqa: E402
 from tests.common import APP, BASE, Checker, get, post  # noqa: E402
 
 PKG = rulepkg.PACKAGE_FORMAT
@@ -48,6 +48,14 @@ def test_package_matrix(c):
     valid, errs, warns = rulepkg.validate_package(_pkg(good))
     c.eq("合法包通过", (len(errs), len(valid)), (0, 2))
     c.eq("合法包无警告", warns, [])
+
+    built = rulepkg.build_package(good, "2.6.0", ruleset_hash=ruleset.info()["hash"])
+    c.ok("build_package 带 rulesetHash", str(built.get("rulesetHash", "")).startswith("sha256:"))
+    c.eq(
+        "build_package 包格式未变",
+        (built["format"], built["version"], built["count"]),
+        (PKG, VER, 2),
+    )
 
     valid, errs, _w = rulepkg.validate_package({"rules": []})
     c.ok("缺 format → 拒绝", errs and not valid, errs)
@@ -139,6 +147,7 @@ def test_api(c):
         c.eq("导出空包 200", st, 200)
         c.eq("空包 format/version", (pkg.get("format"), pkg.get("version")), (PKG, VER))
         c.eq("空包 count", pkg.get("count"), 0)
+        c.eq("导出包 rulesetHash 与当前一致", pkg.get("rulesetHash"), ruleset.info()["hash"])
 
         # 导出响应头（common.get 不带 headers，这里单独取）
         with urllib.request.urlopen(BASE + "/api/rules/export", timeout=10) as resp:

@@ -195,7 +195,11 @@ tbody tr.cur{box-shadow:inset 2px 0 0 var(--accent);background:#f5f8ff;}
 .rh-table td{padding:7px 10px;border-bottom:1px solid #f0f2f5;vertical-align:top;}
 .rh-table tr.blocked td{background:var(--danger-soft);}
 .rh-table .rule{font-family:Consolas,monospace;font-size:11.5px;}
+.rh-table .rulemeta{font-family:Consolas,monospace;font-size:11px;color:var(--muted);}
 .rh-table .pth{max-width:360px;}
+/* 2.6 规则集身份：版本 + 内容指纹（默认短指纹，完整值在 title） */
+.rh-ruleset{font-size:11.5px;color:var(--muted);line-height:1.7;margin:0 0 8px;}
+.rh-ruleset b{color:var(--text);font-weight:600;}
 .radio-row{display:flex;flex-direction:column;gap:8px;margin:10px 0 14px;}
 .radio{display:flex;gap:9px;padding:10px 12px;border:1px solid var(--border);border-radius:9px;cursor:pointer;align-items:flex-start;}
 .radio:hover{border-color:#c7d2fe;background:#fbfcff;}
