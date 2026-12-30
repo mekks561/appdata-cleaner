@@ -91,6 +91,11 @@ class ScanCtx(object):
         # 1.4 R4：全树扩展名聚合（ext -> {s, f, dirs: {可见目录: [s, f]}}）
         self.ext = {}
 
+        # 2.7 M5：全深度体积索引（规范化路径 -> 字节）。
+        # walk() 本来就把每个目录的体积算出来了，只是 kids 到 max_depth 就截断；
+        # 这里把「算过但没留住」的部分单独收一份，展开深层目录时命中即 0 IO。
+        self.sizes = {}
+
         # 增量
         self.prev = None
         self.prev_max = 0
@@ -166,6 +171,149 @@ class ScanCtx(object):
             self.reused_keys.add(key(path))
             self.reused_dirs += 1
             self.reused_bytes += size or 0
+
+    # ---- 2.7：合并一个分片的本地聚合（主线程调用） ----
+    def merge(self, shard):
+        shard.flush()  # 先把进度缓冲刷回，避免与下面的锁嵌套
+        with self.lock:
+            self.error_total += shard.error_total
+            for e in shard.errors:
+                if len(self.errors) >= ERROR_KEEP:
+                    break
+                self.errors.append(e)
+
+            self.total_hot += shard.total_hot
+            if shard.hot:
+                self.hot.extend(shard.hot)
+                if len(self.hot) > HOT_KEEP:
+                    self.hot = heapq.nlargest(HOT_KEEP // 2, self.hot, key=lambda x: x["s"])
+
+            self.total_big += shard.total_big
+            if shard.big:
+                self.big.extend(shard.big)
+                if len(self.big) > BIG_KEEP:
+                    self.big = heapq.nlargest(BIG_KEEP // 2, self.big, key=lambda x: x["s"])
+
+            for ext, (sz, cnt) in shard.ext.items():
+                g = self.ext.get(ext)
+                if g is None:
+                    g = {"s": 0, "f": 0, "dirs": {}}
+                    self.ext[ext] = g
+                g["s"] += sz
+                g["f"] += cnt
+                for owner, (dsz, dcnt) in shard.ext_dirs.get(ext, {}).items():
+                    d = g["dirs"].setdefault(owner, [0, 0])
+                    d[0] += dsz
+                    d[1] += dcnt
+
+            self.reused_keys |= shard.reused_keys
+            self.reused_dirs += shard.reused_dirs
+            self.reused_bytes += shard.reused_bytes
+
+            # 2.7 M5：全深度体积在本轮实扫中覆盖同名项（增量沿用上次的其余项）
+            if shard.sizes:
+                self.sizes.update(shard.sizes)
+
+
+class Shard(object):
+    """单个分片的本地聚合器（2.7）。
+
+    并行时每个分片各持一个，任务内**零加锁**；结束后由主线程一次性
+    `ScanCtx.merge()` 合回全局，锁竞争从「每目录一次」降到「每分片一次」。
+    进度也在这里按 `PROGRESS_BATCH` 攒批后再抢锁，既保留进度条活性，
+    又不让它成为新的线程数敏感点。
+    """
+
+    __slots__ = (
+        "ctx",
+        "errors",
+        "error_total",
+        "hot",
+        "big",
+        "total_hot",
+        "total_big",
+        "ext",
+        "ext_dirs",
+        "sizes",
+        "reused_keys",
+        "reused_dirs",
+        "reused_bytes",
+        "pf",
+        "pb",
+    )
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.errors = []
+        self.error_total = 0
+        self.hot = []
+        self.big = []
+        self.total_hot = 0
+        self.total_big = 0
+        self.ext = {}
+        self.ext_dirs = {}
+        # 2.7 M5：本分片实扫到的每个目录体积（含超出 max_depth 的层）
+        self.sizes = {}
+        self.reused_keys = set()
+        self.reused_dirs = 0
+        self.reused_bytes = 0
+        self.pf = 0
+        self.pb = 0
+
+    # 进度：也是「本地攒批、够了再抢一次锁」，否则每目录一次仍会随线程数恶化
+    def add_progress(self, files, size):
+        self.pf += files
+        self.pb += size
+        if self.pf >= PROGRESS_BATCH:
+            self.flush()
+
+    def flush(self):
+        if self.pf or self.pb:
+            self.ctx.add_progress(self.pf, self.pb)
+            self.pf = 0
+            self.pb = 0
+
+    def note_error(self, path, kind, msg):
+        self.error_total += 1
+        if len(self.errors) < ERROR_KEEP:
+            self.errors.append({"p": path, "kind": kind, "msg": msg})
+
+    def add_hot(self, item):
+        if item["s"] >= self.ctx.hot_threshold:
+            self.total_hot += 1
+        if item["s"] < HOT_FLOOR:
+            return
+        self.hot.append(item)
+        if len(self.hot) > HOT_KEEP:
+            self.hot = heapq.nlargest(HOT_KEEP // 2, self.hot, key=lambda x: x["s"])
+
+    def add_big(self, item):
+        if item["s"] >= self.ctx.big_threshold:
+            self.total_big += 1
+        if item["s"] < BIG_FLOOR:
+            return
+        self.big.append(item)
+        if len(self.big) > BIG_KEEP:
+            self.big = heapq.nlargest(BIG_KEEP // 2, self.big, key=lambda x: x["s"])
+
+    def add_ext(self, local, owner):
+        if not local:
+            return
+        for ext, (sz, cnt) in local.items():
+            g = self.ext.get(ext)
+            if g is None:
+                g = [0, 0]
+                self.ext[ext] = g
+            g[0] += sz
+            g[1] += cnt
+            d = self.ext_dirs.setdefault(ext, {}).setdefault(owner, [0, 0])
+            d[0] += sz
+            d[1] += cnt
+
+    def note_reuse(self, path, size, files):
+        self.reused_keys.add(key(path))
+        self.reused_dirs += 1
+        self.reused_bytes += size or 0
 
 
 def _node(path, depth, ctx):
@@ -250,12 +398,14 @@ def _under_reused(k, reused):
             return True
 
 
-def walk(node_path, depth, ctx, prev=None, mtime=0, executor=None, ext_owner=None):
+def walk(node_path, depth, ctx, prev=None, mtime=0, executor=None, ext_owner=None, acc=None):
     """递归统计，返回节点。kids 只保留到 max_depth 层，更深靠懒加载。
 
     mtime 由调用方从目录项自带的信息里取（scandir 已经缓存了 stat），
     不要再对每个目录多做一次 os.stat —— 8.6 万个目录实测要多花约 3 秒。
     ext_owner 是 R4 扩展名统计归属的可见祖先目录，只在超出 max_depth 时沿用。
+    acc 是本分片的本地聚合器（2.7）：hot/big/ext/errors/复用统计都先进它，
+    由主线程在分片结束时一次性 merge 回 ctx，避免每个目录抢全局锁。
     """
     # Windows 的目录枚举缓存：文件刚新增/删除后，直接 os.stat(dir) 已是新 mtime，
     # 但父目录 scandir 拿到的 DirEntry.stat() 可能仍是旧值。增量复用只信 mtime，
@@ -284,8 +434,9 @@ def walk(node_path, depth, ctx, prev=None, mtime=0, executor=None, ext_owner=Non
         node["hm"] = prev.get("hm") or mtime
         node["kids"] = prev.get("kids") if depth < ctx.max_depth else None
         node["reused"] = True
-        ctx.note_reuse(node_path, node["s"], node["f"])
-        ctx.add_progress(node["f"], node["s"])
+        acc.sizes[key(node_path)] = node["s"]
+        acc.note_reuse(node_path, node["s"], node["f"])
+        acc.add_progress(node["f"], node["s"])
         return node
 
     local_files = 0
@@ -324,7 +475,7 @@ def walk(node_path, depth, ctx, prev=None, mtime=0, executor=None, ext_owner=Non
                         if parallel:
                             pending.append((e.path, mt, pk))
                         else:
-                            absorb(walk(e.path, depth + 1, ctx, pk, mt, None, owner), mt)
+                            absorb(walk(e.path, depth + 1, ctx, pk, mt, None, owner, acc), mt)
                     elif e.is_file(follow_symlinks=False):
                         st = e.stat(follow_symlinks=False)
                         sz = st.st_size
@@ -345,7 +496,7 @@ def walk(node_path, depth, ctx, prev=None, mtime=0, executor=None, ext_owner=Non
                             if mt > agg["max_hm"]:
                                 agg["max_hm"] = mt
                             info = rules.classify(e.path)
-                            ctx.add_big(
+                            acc.add_big(
                                 {
                                     "p": e.path,
                                     "n": e.name,
@@ -360,47 +511,56 @@ def walk(node_path, depth, ctx, prev=None, mtime=0, executor=None, ext_owner=Non
                                 }
                             )
                         if local_files >= PROGRESS_BATCH:
-                            ctx.add_progress(local_files, local_bytes)
+                            acc.add_progress(local_files, local_bytes)
                             local_files = local_bytes = 0
                 except PermissionError:
-                    ctx.note_error(e.path, "denied", "无权限访问")
+                    acc.note_error(e.path, "denied", "无权限访问")
                     node["err"] = node["err"] or "denied"
                 except OSError as ex:
                     kind = "locked" if getattr(ex, "winerror", None) in (32, 33) else "os"
-                    ctx.note_error(e.path, kind, str(ex))
+                    acc.note_error(e.path, kind, str(ex))
                     node["err"] = node["err"] or kind
     except PermissionError:
-        ctx.note_error(node_path, "denied", "无权限访问该目录")
+        acc.note_error(node_path, "denied", "无权限访问该目录")
         node["err"] = "denied"
     except OSError as ex:
-        ctx.note_error(node_path, "os", str(ex))
+        acc.note_error(node_path, "os", str(ex))
         node["err"] = "os"
 
     if pending:
+        shards = [Shard(ctx) for _ in pending]
         futures = [
-            executor.submit(walk, p, depth + 1, ctx, pk, mt, None, owner) for p, mt, pk in pending
+            executor.submit(walk, p, depth + 1, ctx, pk, mt, None, owner, sh)
+            for (p, mt, pk), sh in zip(pending, shards)
         ]
-        for (p, mt, _pk), f in zip(pending, futures):
+        for (p, mt, _pk), f, sh in zip(pending, futures, shards):
             try:
                 absorb(f.result(), mt)
             except Exception as ex:
                 # 单个子树失败不能拖垮整次扫描，与串行路径的错误处理保持一致
                 ctx.note_error(p, "os", str(ex))
                 node["err"] = node["err"] or "os"
+            finally:
+                # 分片本地聚合在主线程一次性合回（锁只在这里抢一次）
+                ctx.merge(sh)
 
     max_child, max_hm = agg["max_child"], agg["max_hm"]
 
     if local_files:
-        ctx.add_progress(local_files, local_bytes)
-    ctx.add_ext(local_ext, owner)
+        acc.add_progress(local_files, local_bytes)
+    acc.add_ext(local_ext, owner)
 
     node["hm"] = max_hm
+
+    # 2.7 M5：无论是否超出 max_depth，本目录的体积都记进全深度索引。
+    # 复用子树只记它自己那一层，更深层由上次的 sidecar 补齐（不额外读盘）。
+    acc.sizes[key(node_path)] = node["s"]
 
     # 入围条件：超过阈值，且 depth>=2（Local/Roaming 这类纯容器不进排行）
     # 去重：单个子目录占 75% 以上时只保留子目录，避免父子重复霸榜
     dominated = node["s"] > 0 and (max_child / node["s"]) >= 0.75
     if node["s"] >= HOT_FLOOR and depth >= 2 and not dominated:
-        ctx.add_hot(
+        acc.add_hot(
             {
                 "p": node_path,
                 "n": node["n"],
@@ -480,6 +640,9 @@ def run_scan(
     if not fresh and baseline:
         ctx.prev = baseline
         ctx.prev_max = int(baseline.get("maxDepth") or 0)
+        # 2.7 M5：增量时把上次的全深度体积当底稿，本轮实扫到的项逐一覆盖；
+        # 被复用子树的更深层直接沿用旧值，不额外遍历磁盘。
+        ctx.sizes = snapshot.load_sizes(cache_dir, root)
 
     if on_begin:
         on_begin(ctx, root)
@@ -515,7 +678,11 @@ def run_scan(
 
         def one(item, executor):
             p, mt = item
-            n = walk(p, 1, ctx, prev_kids.get(key(p)), mt, executor)
+            shard = Shard(ctx)
+            try:
+                n = walk(p, 1, ctx, prev_kids.get(key(p)), mt, executor, None, shard)
+            finally:
+                ctx.merge(shard)
             with lock:
                 root_node["s"] += n["s"]
                 root_node["f"] += n["f"]
@@ -579,6 +746,10 @@ def run_scan(
         ctx.done = True
 
         saved, saved_bytes, degraded = (False, 0, False)
+        sizes_saved, sizes_bytes, sizes_ms = (False, 0, 0)
+        scanned_at = time.strftime("%Y-%m-%d %H:%M:%S")
+        # 根自身也记一条，保证「列 root 的上级」这类调用同样命中（与 index_tree 口径一致）
+        ctx.sizes[key(root)] = root_node["s"]
         if cache_dir:
             # 强制全量时也要写快照：否则「全量一次」等于白白丢掉缓存
             saved, saved_bytes, degraded = snapshot.save(
@@ -590,6 +761,10 @@ def run_scan(
                 max_depth,
                 ctx.elapsed,
                 ext=ext_data,
+            )
+            # 2.7 M5：全深度体积旁文件（与主快照同生命周期，缺失即回退旧口径）
+            sizes_saved, sizes_bytes, sizes_ms = snapshot.save_sizes(
+                cache_dir, root, ctx.sizes, scanned_at
             )
 
         result = {
@@ -603,7 +778,7 @@ def run_scan(
             "totalSize": root_node["s"],
             "elapsed": ctx.elapsed,
             "disk": dir_usage(root),
-            "scannedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "scannedAt": scanned_at,
             "scannedAtEpoch": int(time.time()),
             "diff": diff_data,
             "ext": ext_data,
@@ -614,7 +789,12 @@ def run_scan(
                 "approx": bool(ctx.reused_keys),
                 "snapshotAt": (ctx.prev or {}).get("createdAt"),
             },
-            "snapshot": {"saved": saved, "bytes": saved_bytes, "degraded": degraded},
+            "snapshot": {
+                "saved": saved,
+                "bytes": saved_bytes,
+                "degraded": degraded,
+                "sizes": {"saved": sizes_saved, "bytes": sizes_bytes, "ms": sizes_ms},
+            },
             "truncated": {
                 "hot": {
                     "shown": len(hot),

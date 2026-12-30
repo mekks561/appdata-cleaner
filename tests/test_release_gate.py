@@ -221,6 +221,12 @@ def test_skeleton_breaks(c):
                 gate.check_static_security,
             ),
             (
+                "隔离区模块注入删除 API",
+                "core/quarantine.py",
+                lambda s: s + "\n\ndef evil(p):\n    os.remove(p)\n",
+                gate.check_static_security,
+            ),
+            (
                 "README 写死过期组数",
                 "README.md",
                 lambda s: s + "\n跑 16 组 607 项。\n",

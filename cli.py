@@ -211,6 +211,7 @@ def _emit_result(args, ver, action, root, result):
         "okCount": result.get("okCount") or 0,
         "failCount": fails,
         "undoable": False,
+        "quarantineId": result.get("quarantineId") or "",
         "results": result.get("results") or [],
     }
     lines = [
@@ -220,6 +221,12 @@ def _emit_result(args, ver, action, root, result):
         "已清理 %d 项，释放 %s（默认移入回收站，可从回收站还原）"
         % (result.get("okCount") or 0, _fmt_size(result.get("freedBySize"))),
         "失败 %d 项" % fails,
+        "隔离区 : %s"
+        % (
+            (result.get("quarantineId") or "") + "（可在界面「隔离区」一键还原）"
+            if result.get("quarantineId")
+            else "未写入索引（失败项或日志不可写），请直接从回收站还原"
+        ),
     ]
     for r in result.get("results") or []:
         if not r.get("ok"):

@@ -105,6 +105,17 @@ RULESET_MIN_PROTECTED = 5
 RULESET_MIN_SOFT = 15
 RULESET_LEVELS = ("safe", "suspect", "protected")
 
+# 2.7 隔离区：本版唯一的「还原写面」。删除只允许发生在两个函数里 ——
+# `_unlink_recycle_meta`（删本次成功还原对应的 `$I` 元数据）与 `prune`（轮转自己的日志文件）。
+QUARANTINE_PATH = "core/quarantine.py"
+QUARANTINE_DELETE_FUNCS = ("_unlink_recycle_meta", "prune")
+QUARANTINE_FORBIDDEN = (
+    ("删除 API", re.compile(r"shutil\.rmtree")),
+    ("执行/令牌", re.compile(r"exec_action|core\.actions|\bTOKENS\b")),
+    ("删除入口", re.compile(r"\b(?:recycle|permanent)\s*\(")),
+    ("网络", re.compile(r"urllib|socket|http\.client|subprocess|requests")),
+)
+
 GATE_FUNCS = (
     "test_g1_only_safe",
     "test_g2_freshness",
@@ -114,7 +125,7 @@ GATE_FUNCS = (
     "test_g6_explicit_confirm",
 )
 
-PLAN_FILES = ("PLAN-2.5.md", "PLAN-2.6.md")
+PLAN_FILES = ("PLAN-2.5.md", "PLAN-2.6.md", "PLAN-2.7.md", "PLAN-2.7-C-EVAL.md")
 
 
 # ---------------- 基础读取 ----------------
@@ -265,6 +276,32 @@ def _check_builtin_ruleset(root):
     return bad
 
 
+def _check_quarantine(root):
+    """隔离区模块的写面白名单：只允许「搬回文件 + 删对应 $I」，其余删除/执行/联网都算越界。"""
+    try:
+        src = _read(root, QUARANTINE_PATH)
+    except OSError:
+        return ["隔离区模块缺失：%s" % QUARANTINE_PATH]
+    bad = []
+    hit = [name for name, pat in QUARANTINE_FORBIDDEN if pat.search(src)]
+    if hit:
+        bad.append("隔离区模块越界：%s" % ", ".join(hit))
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as ex:
+        return bad + ["隔离区模块无法解析：%s" % ex]
+    for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", "") or getattr(node.func, "id", "")
+            if name in ("remove", "unlink", "rmdir", "rmtree") and fn.name not in (
+                QUARANTINE_DELETE_FUNCS
+            ):
+                bad.append("隔离区模块在 %s() 里出现删除调用 %s" % (fn.name, name))
+    return bad
+
+
 def check_static_security(root):
     bad = []
     targets = (
@@ -318,12 +355,13 @@ def check_static_security(root):
         bad_ctypes = [u for u in ctype_uses if not GUI_CTYPES_ALLOWED.search(u)]
         if bad_ctypes:
             bad.append("GUI 壳 ctypes 越界：%s" % ", ".join(sorted(set(bad_ctypes))))
+    bad.extend(_check_quarantine(root))
     return (
         not bad,
         (
             bad
             or [
-                "cli/autoclean/report/guide/gui/ruleset 静态安全面干净；"
+                "cli/autoclean/report/guide/gui/ruleset/quarantine 静态安全面干净；"
                 "内置规则集 schema + 保护覆盖 + 条数下限通过"
             ]
         ),
@@ -373,8 +411,10 @@ def check_docs(root):
         "core/rulepkg.py",
         "core/ruleset.py",
         "core/data/rules-builtin.json",
+        "core/quarantine.py",
         "release_gate.py",
         "PLAN-2.6.md",
+        "PLAN-2.7.md",
     ):
         if token not in rd:
             bad.append("文件说明缺 %s" % token)
@@ -512,7 +552,8 @@ def _skeleton(root):
             "## 命令行模式\n\n--version\n\n"
             "## 测试\n\npython run_tests.py\n\n"
             "core/roots.py core/guide.py core/rulepkg.py core/ruleset.py "
-            "core/data/rules-builtin.json release_gate.py PLAN-2.6.md\n" % ver
+            "core/data/rules-builtin.json core/quarantine.py "
+            "release_gate.py PLAN-2.6.md PLAN-2.7.md\n" % ver
         ),
         "CHANGELOG.md": "# 更新记录\n\n## %s — 2026-11-12（收口）\n\n- x\n" % ver,
         "run_tests.py": "from tests import test_gate, test_release_gate\n"
@@ -524,6 +565,7 @@ def _skeleton(root):
         "core/report.py": "# read-only rehearsal report\n",
         "core/ruleset.py": "# ruleset loader — 只读资源，零删除 / 零网络 / 零写盘\n",
         "core/guide.py": "# static guidance only\n",
+        "core/quarantine.py": "# quarantine index — 唯一删除点是回收站元数据\n",
         "core/gui.py": "# window shell, no deletion\n",
     }
     for p in PLAN_FILES:

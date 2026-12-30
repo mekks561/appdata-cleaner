@@ -120,7 +120,7 @@ def trend(log_dir, days=30):
                     cell = per_day.setdefault(d, {"ops": 0, "ok": 0, "freed": 0})
                     cell["ops"] += 1
                     cell["ok"] += int(rec.get("ok") or 0)
-                    if rec.get("mode") == "undo":
+                    if rec.get("mode") in ("undo", "quarantine-restore"):
                         cell["freed"] -= int(rec.get("freedBySize") or 0)
                     else:
                         cell["freed"] += int(rec.get("freedBySize") or 0)

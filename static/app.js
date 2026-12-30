@@ -10,6 +10,8 @@ const LEVEL = {
 const MODE_TEXT = {
   recycle: "移入回收站", move: "移动到文件夹", permanent: "永久删除",
   undo: "撤销还原", "trash-empty": "清空回收站", oneclick: "一键清理",
+  "auto-oneclick": "自动清理", "cli-oneclick": "命令行一键清理",
+  "quarantine-restore": "隔离区还原",
   dup: "重复文件清理",
 };
 function lv(x) { return LEVEL[x.level || x.cat] || LEVEL.data; }
@@ -31,6 +33,7 @@ const state = {
   q: "", filter: "all",
   rows: [], cursor: -1,
   history: [], historyLoaded: false,
+  quarantine: { items: [], total: 0, loaded: false, detail: null },
   lastManifest: "",
   config: null, configLoaded: false,
   oneclick: null,
@@ -755,6 +758,7 @@ async function doClean(){
     state.lastManifest = r.manifestId || "";
     $("#btnOpenBin").style.display = r.mode === "recycle" ? "inline-block" : "none";
     $("#btnUndoMove").style.display = r.undoable ? "inline-block" : "none";
+    setResultQuarantine(r);
     if (r.mode === "permanent"){
       $("#rsFreed").textContent = "+" + fmt(r.freed);
       $("#rsFreed").style.color = "var(--ok)";
@@ -885,6 +889,113 @@ function renderHistory(){
       <td>${undo}</td>
     </tr>`;
   }).join("");
+}
+
+/* ---------- 隔离区（2.7）：索引 + 一键还原（不覆盖、不改名） ---------- */
+const Q_STATUS = {
+  available: "可还原", restored: "已还原", partial: "部分还原",
+  permanent: "不可还原（永久删除）", unavailable: "不可还原", empty: "无可还原项",
+  failed: "当时执行失败", missing: "条目不存在", occupied: "冲突（目标已存在）",
+  ambiguous: "多个同名条目", truncated: "明细不完整",
+};
+function qTagCls(s){
+  return s === "available" || s === "partial" ? "safe" : s === "restored" ? "data" : "protected";
+}
+function qModeText(m){
+  return m === "permanent" ? "永久删除" : m === "move" ? "移动到文件夹" : "移入回收站";
+}
+async function loadQuarantine(){
+  try {
+    const r = await api("/api/quarantine?limit=50");
+    state.quarantine.items = r.items || [];
+    state.quarantine.total = r.total || 0;
+    state.quarantine.loaded = true;
+    $("#cQ").textContent = state.quarantine.items.length;
+    renderQuarantine();
+  } catch(e){
+    toast("隔离区读取失败：" + e.message);
+  }
+}
+function renderQuarantine(){
+  const body = $("#qBody");
+  const items = state.quarantine.items || [];
+  $("#qSum").textContent = items.length ? `共 ${state.quarantine.total || items.length} 个批次` : "";
+  if (!items.length){
+    body.innerHTML = `<tr><td colspan="7"><div class="empty-state"><div class="big">还没有清理记录</div>清理后这里会按批次列出可还原的项目</div></td></tr>`;
+    return;
+  }
+  body.innerHTML = items.map(q => {
+    const st = Q_STATUS[q.status] || q.status;
+    const src = q.source && q.source !== "exec" ? ` <span class="rulemeta">${esc(q.source)}</span>` : "";
+    return `<tr>
+      <td style="font-size:12px;color:var(--muted);white-space:nowrap">${esc(q.createdAt)}</td>
+      <td>${esc(qModeText(q.mode))}${src}</td>
+      <td class="num">${q.count || 0}</td>
+      <td class="num">${fmt(q.bytes)}</td>
+      <td><span class="rulemeta" title="${esc(q.rulesetHash)}">${esc(shortHash(q.rulesetHash) || "—")}</span></td>
+      <td><span class="tag ${qTagCls(q.status)}">${esc(st)}</span>
+        ${q.remainingCount ? `<span class="rulemeta">剩 ${q.remainingCount} 项</span>` : ""}</td>
+      <td><button class="btn ghost" data-qdetail="${esc(q.id)}">${q.remainingCount ? "查看 / 还原" : "查看"}</button></td>
+    </tr>`;
+  }).join("");
+}
+async function openQDetail(qid){
+  if (!qid) return;
+  try {
+    const d = await api("/api/quarantine/detail?id=" + encodeURIComponent(qid));
+    state.quarantine.detail = d;
+    $("#qHead").innerHTML =
+      `批次 <b>${esc(d.id)}</b> · ${esc(d.createdAt)} · ${esc(qModeText(d.mode))} · 根 ${esc(d.root)}<br>` +
+      `规则集 ${esc(shortHash(d.rulesetHash) || "—")} · 可还原 <b>${d.remainingCount || 0}</b> / ${d.count || 0} 项` +
+      (d.partialCheck ? ` · <span style="color:var(--warn)">回收站条目未全部核对</span>` : "");
+    $("#qList").innerHTML = (d.items || []).map(x => {
+      const st = Q_STATUS[x.status] || x.status;
+      const btn = x.status === "available"
+        ? `<button class="btn ghost" data-qrestore="${esc(d.id)}" data-qp="${esc(x.p)}">还原</button>` : "";
+      return `<div class="lrow ${x.status === "restored" ? "" : "bad"}">
+        <span class="s" style="width:72px;flex:none">${fmt(x.size)}</span>
+        <span class="p" title="${esc(x.p)}">${esc(x.p)}</span>
+        <span class="tag ${qTagCls(x.status)}" style="flex:none">${esc(st)}</span>
+        ${x.reason ? `<span style="font-size:11.5px;color:var(--muted);max-width:32%;text-align:right">${esc(x.reason)}</span>` : ""}
+        ${btn}
+      </div>`;
+    }).join("") || '<div class="empty-state"><div class="big">没有明细</div>该批次明细不可用</div>';
+    const canAll = d.recoverable && (d.remainingCount || 0) > 0 && !d.itemsTruncated;
+    $("#btnQRestoreAll").disabled = !canAll;
+    $("#btnQRestoreAll").textContent = canAll ? `整批还原（剩 ${d.remainingCount} 项）` : "不可整批还原";
+    $("#qHint").textContent = "";
+    $("#maskQuarantine").classList.add("on");
+  } catch(e){
+    toast("明细读取失败：" + e.message);
+  }
+}
+async function doQRestore(qid, items){
+  const btn = $("#btnQRestoreAll");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("/api/quarantine/restore", items ? { id: qid, items } : { id: qid });
+    const fail = (r.results || []).filter(x => !x.ok);
+    toast(`还原完成：成功 ${r.restoredCount} 项${fail.length ? "，失败 " + fail.length + " 项" : ""}`, 4200);
+    state.historyLoaded = false;
+    state.quarantine.loaded = false;
+    await loadQuarantine();
+    await openQDetail(qid);
+    $("#qHint").textContent = fail.length ? (fail[0].msg || "部分项目还原失败") : "已还原，重新扫描可刷新体积";
+  } catch(e){
+    toast("还原失败：" + e.message, 4600);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+function setResultQuarantine(r){
+  const box = $("#rsQ");
+  if (!box) return;
+  const qid = (r && r.quarantineId) || "";
+  box.innerHTML = qid
+    ? `本次已写入隔离区 <b>${esc(qid)}</b> —— 可到「隔离区」页签一键还原；还原时目标已存在同名项会被拒绝（不覆盖）。`
+    : `本次<b>未写入</b>隔离区索引：请直接从系统回收站还原。`;
+  box.style.display = "block";
+  state.quarantine.loaded = false;
 }
 
 /* ---------- 清理前预演报告（2.5）：只读，不签发令牌 ---------- */
@@ -1265,6 +1376,7 @@ async function doOneClick(){
 
     $("#btnOpenBin").style.display = "inline-block";
     $("#btnUndoMove").style.display = "none";
+    setResultQuarantine(r);
     $("#rsFreed").textContent = fmt(r.freedBySize);
     $("#rsFreed").style.color = "var(--accent)";
     $("#rsSub").textContent = `一键清理完成 · 已移入回收站，可随时还原　·　当前可用 ${fmt(r.freeAfter)}`;
@@ -1519,6 +1631,12 @@ document.addEventListener("click", e => {
   const undo = e.target.closest("[data-undo]");
   if (undo){ e.stopPropagation(); undoMove(undo.dataset.undo); return; }
 
+  const qd = e.target.closest("[data-qdetail]");
+  if (qd){ e.stopPropagation(); openQDetail(qd.dataset.qdetail); return; }
+
+  const qr = e.target.closest("[data-qrestore]");
+  if (qr){ e.stopPropagation(); doQRestore(qr.dataset.qrestore, [qr.dataset.qp]); return; }
+
   const jump = e.target.closest("[data-jump]");
   if (jump){
     const p = jump.dataset.jump;
@@ -1590,13 +1708,15 @@ function switchTab(name){
   const isDup = name === "dup";
   const isDiff = name === "diff";
   const isExt = name === "ext";
-  $("#listWrap").style.display = (isHist || isSet || isDup || isDiff || isExt) ? "none" : "block";
+  const isQ = name === "quarantine";
+  $("#listWrap").style.display = (isHist || isSet || isDup || isDiff || isExt || isQ) ? "none" : "block";
   $("#histWrap").style.display = isHist ? "block" : "none";
   $("#setWrap").style.display = isSet ? "block" : "none";
   $("#dupWrap").style.display = isDup ? "block" : "none";
   $("#diffWrap").style.display = isDiff ? "block" : "none";
   $("#extWrap").style.display = isExt ? "block" : "none";
-  $("#filterBar").style.display = (isHist || isSet || isDup || isDiff || isExt) ? "none" : "flex";
+  $("#qWrap").style.display = isQ ? "block" : "none";
+  $("#filterBar").style.display = (isHist || isSet || isDup || isDiff || isExt || isQ) ? "none" : "flex";
   $("#btnBigView").style.display = name === "big" ? "inline-block" : "none";
   state.expanded.clear();
   state.cursor = -1;
@@ -1622,6 +1742,11 @@ function switchTab(name){
     $("#truncBar").classList.remove("on");
     $("#truncBar").innerHTML = "";
     renderExtPage();
+  } else if (isQ){
+    $("#truncBar").classList.remove("on");
+    $("#truncBar").innerHTML = "";
+    if (!state.quarantine.loaded) loadQuarantine();
+    else renderQuarantine();
   } else {
     renderTable();
   }
@@ -1678,6 +1803,11 @@ $("#btnOpenBin2").addEventListener("click", () => {
 });
 $("#btnTrash").addEventListener("click", openTrash);
 $("#btnDoTrash").addEventListener("click", doEmptyTrash);
+$("#btnQRefresh").addEventListener("click", () => loadQuarantine());
+$("#btnQRestoreAll").addEventListener("click", () => {
+  const d = state.quarantine.detail;
+  if (d) doQRestore(d.id, null);
+});
 $("#btnOneClick").addEventListener("click", openOneClick);
 $("#btnDoOneClick").addEventListener("click", doOneClick);
 $("#btnCfgSave").addEventListener("click", saveConfig);

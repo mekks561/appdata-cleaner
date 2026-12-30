@@ -34,6 +34,7 @@ from tests import (  # noqa: E402
     test_m1,
     test_m3,
     test_parallel,
+    test_quarantine,
     test_release_gate,
     test_report,
     test_roots,
@@ -115,6 +116,8 @@ def main():
         results.append(test_report.run())
         # 1.9 多根：会触发一次扫描，放最后避免结果树影响其他组
         results.append(test_roots.run())
+        # 2.7 隔离区：索引单元 + $I 解析 + 还原安全矩阵 + 接口闭环（会重建 testdata）
+        results.append(test_quarantine.run())
         # 2.0 收口：门禁可靠性自检（不启服务、不调用完整门禁以免递归）
         results.append(test_release_gate.run())
     finally:

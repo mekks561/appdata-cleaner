@@ -16,6 +16,15 @@
 · 语义口径：两棵都是**结果树**，被增量复用的子树尺寸与旧树相同 → 视为无变化；
   本次若为增量扫描则 `approx=True`，由 UI 明示「变化可能低估」并给全量重扫出口。
   删除某目录后重扫仍能正确标记为「已移除」（上层目录每次都实枚举）。
+
+2.7.0 M5 增加全深度体积旁文件（sidecar）：
+· 主快照按 `max_depth` 截断 kids，深层目录体积因此没有落脚点，展开时只能现场
+  统计（超预算就显示「—」）。`save_sizes()` 把 `walk()` 已经算过的**每个**目录
+  体积写成 `snapshot-<hash>.sizes.json`，`list_dir` 命中即 0 IO。
+· 与主快照同生命周期（`_prune` / `drop` 一并清理），**主快照 version 与结构不变**，
+  旧快照照常可读；旁文件缺失/损坏/超限一律返回空字典，上层自然回退旧口径。
+· 只有「写入不超过 SIZES_MAX_BYTES 且耗时不超过 SIZES_SLOW_MS」才发布，否则
+  宁可不要，也不给扫描收尾增加一个不可控的尾巴。
 """
 
 import hashlib
@@ -30,6 +39,11 @@ MAX_BYTES = 20 * 1024 * 1024
 KEEP = 5
 DEGRADE_DEPTH = 2
 
+# 2.7.0 M5：全深度体积旁文件
+SIZES_VERSION = 1
+SIZES_MAX_BYTES = 10 * 1024 * 1024
+SIZES_SLOW_MS = 300
+
 
 def root_key(root):
     try:
@@ -41,6 +55,11 @@ def root_key(root):
 def path_for(cache_dir, root):
     h = hashlib.sha1(root_key(root).encode("utf-8")).hexdigest()[:16]
     return os.path.join(cache_dir, "snapshot-%s.json" % h)
+
+
+def sizes_path(cache_dir, root):
+    """旁文件路径：与主快照同 hash 前缀，扩展名前插 `.sizes`。"""
+    return path_for(cache_dir, root)[: -len(".json")] + ".sizes.json"
 
 
 def load(cache_dir, root):
@@ -125,11 +144,131 @@ def save(cache_dir, root, tree, hot, big, max_depth, elapsed, ext=None):
     return True, len(raw.encode("utf-8")), degraded
 
 
-def _prune(cache_dir):
-    """只保留最近 KEEP 份快照，避免换着目录扫时无限堆积。"""
+def save_sizes(cache_dir, root, sizes, scanned_at=""):
+    """写全深度体积旁文件。返回 (是否写入, 字节数, 耗时 ms)。
+
+    行格式是紧凑的 `[[相对路径, 字节], …]`：路径去掉根前缀（真实 AppData 十余万
+    个目录，逐条带绝对路径会多出 3 MB，直接把 10 MB 上限撑爆），根自身记空串，
+    不在根下的项（不应出现）保留绝对路径。按规范化键排序，同一棵树两次写出的
+    字节内容稳定，便于比对与排查。超过 SIZES_MAX_BYTES 或落盘慢于 SIZES_SLOW_MS
+    一律不发布 —— 宁可下次展开退回现场统计，也不让收尾变慢。
+    """
+    if not sizes:
+        return False, 0, 0
     try:
+        os.makedirs(cache_dir, exist_ok=True)
+    except OSError:
+        return False, 0, 0
+
+    base = os.path.normcase(os.path.abspath(root)).rstrip("\\") + "\\"
+    rows = []
+    for k, s in sizes.items():
+        if k.startswith(base):
+            rel = k[len(base) :]
+        elif k == base[:-1]:
+            rel = ""
+        else:
+            rel = k
+        rows.append([rel, int(s)])
+    rows.sort(key=lambda r: r[0])
+
+    raw = _dump(
+        {
+            "version": SIZES_VERSION,
+            "root": os.path.abspath(root),
+            "at": scanned_at,
+            "sizes": rows,
+        }
+    )
+    n = len(raw.encode("utf-8"))
+    if n > SIZES_MAX_BYTES:
+        return False, n, 0
+
+    p = sizes_path(cache_dir, root)
+    tmp = p + ".tmp"
+    t0 = time.time()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(raw)
+        ms = int((time.time() - t0) * 1000)
+        if ms > SIZES_SLOW_MS:
+            os.remove(tmp)
+            return False, n, ms
+        os.replace(tmp, p)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False, 0, 0
+    return True, n, ms
+
+
+def load_sizes(cache_dir, root, scanned_at=None):
+    """读全深度体积旁文件 → {规范化路径: 字节}。
+
+    缺失/损坏/版本或根不符/超限/批次时间对不上，一律返回空字典：
+    调用方据此回退到「扫描树索引 + 现场预算统计」的旧口径，不会报错。
+    传 `scanned_at` 时要求与旁文件记录的批次时间一致，避免拿上一轮的结果
+    去回答本轮扫描的展开请求（宁可退回「—」，也不给错数字）。
+    行里的路径是相对根的（空串代表根自身，绝对路径原样保留）。
+    """
+    p = sizes_path(cache_dir, root)
+    try:
+        if os.path.getsize(p) > SIZES_MAX_BYTES:
+            return {}
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return {}
+    if not isinstance(d, dict) or d.get("version") != SIZES_VERSION:
+        return {}
+    if root_key(d.get("root")) != root_key(root):
+        return {}
+    if scanned_at and d.get("at") != scanned_at:
+        return {}
+    base = os.path.abspath(root)
+    out = {}
+    for row in d.get("sizes") or ():
+        try:
+            rel, sz = row[0], int(row[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not isinstance(rel, str):
+            continue
+        if not rel:
+            pth = base
+        elif os.path.isabs(rel):
+            pth = rel
+        else:
+            pth = os.path.join(base, rel)
+        out[key(pth)] = sz
+    return out
+
+
+def _prune(cache_dir):
+    """只保留最近 KEEP 份快照，避免换着目录扫时无限堆积。
+
+    旁文件不算独立的一份：主快照被淘汰时它的 `.sizes.json` 一起删，
+    否则 cache/ 里会留下一堆没人认领的孤立旁文件。
+    """
+    try:
+        # 先清没有主人的旁文件：主快照写失败/被淘汰/根本不存在时，
+        # 旁文件既不会被读到，也没有机会被下次 _prune 认领。
+        for n in os.listdir(cache_dir):
+            if not n.endswith(".sizes.json"):
+                continue
+            main = n[: -len(".sizes.json")] + ".json"
+            if not os.path.isfile(os.path.join(cache_dir, main)):
+                try:
+                    os.remove(os.path.join(cache_dir, n))
+                except OSError:
+                    pass
+
         names = [
-            n for n in os.listdir(cache_dir) if n.startswith("snapshot-") and n.endswith(".json")
+            n
+            for n in os.listdir(cache_dir)
+            if n.startswith("snapshot-") and n.endswith(".json") and not n.endswith(".sizes.json")
         ]
         if len(names) <= KEEP:
             return
@@ -141,15 +280,21 @@ def _prune(cache_dir):
                 os.remove(os.path.join(cache_dir, n))
             except OSError:
                 pass
+            try:
+                os.remove(os.path.join(cache_dir, n[: -len(".json")] + ".sizes.json"))
+            except OSError:
+                pass
     except OSError:
         pass
 
 
 def drop(cache_dir, root):
-    try:
-        os.remove(path_for(cache_dir, root))
-    except OSError:
-        pass
+    """删主快照与它的旁文件（两者同生命周期，缺一个都不完整）。"""
+    for p in (path_for(cache_dir, root), sizes_path(cache_dir, root)):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 # ---------------- 1.4 R3：两次扫描的变化对比 ----------------

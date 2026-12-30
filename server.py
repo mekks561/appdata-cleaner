@@ -22,7 +22,7 @@ if sys.version_info < (3, 9):
     sys.exit(1)
 
 APP_NAME = "AppData 磁盘清理助手"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 BUILD = "2026-12-23"
 
 import cli  # noqa: E402  —— 1.6 命令行入口（顶层导入确保 PyInstaller 收进包）
@@ -35,11 +35,13 @@ try:
         dupfind,
         guide,
         history,
+        quarantine,
         report,
         rulepkg,
         rules,
         ruleset,
         scan,
+        snapshot,
     )
 except Exception as _ruleset_ex:  # 2.6 内置规则集损坏 → fail-closed
     if type(_ruleset_ex).__name__ != "RulesetError":
@@ -87,13 +89,21 @@ _IDX = {"key": None, "map": {}}
 
 
 def _tree_index():
+    """展开用的体积索引：全深度旁文件优先，缺失/不匹配再回退扫描树。
+
+    2.7 M5：扫描时把每个目录的体积（含超出 maxDepth 的层）写进
+    `snapshot-<hash>.sizes.json`；这里用「批次时间一致」确认它就是本轮结果，
+    对不上就退回原来的 index_tree（深层目录重新退回现场预算统计）。
+    依旧按 scannedAt 缓存，同一批结果只解析一次。
+    """
     res = STATE.result()
     if not res:
         return {}
     key = res.get("scannedAt")
     if _IDX["key"] != key:
         _IDX["key"] = key
-        _IDX["map"] = scan.index_tree(res.get("tree"))
+        sizes = snapshot.load_sizes(DATA_DIR, res.get("root") or DEFAULT_ROOT, key)
+        _IDX["map"] = sizes or scan.index_tree(res.get("tree"))
     return _IDX["map"]
 
 
@@ -139,7 +149,7 @@ def _launch_scan(root, depth, hot, big, fresh):
     threading.Thread(target=job, daemon=True).start()
 
 
-def write_log(mode, dest, results, freed, before, after, manifest_id=""):
+def write_log(mode, dest, results, freed, before, after, manifest_id="", quarantine_id=""):
     """人类可读日志（保留 1.0 格式）+ 结构化历史（R11）。"""
     header = "===== %s  v%s  mode=%s  freed=%d  free %d -> %d" % (
         time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -154,6 +164,8 @@ def write_log(mode, dest, results, freed, before, after, manifest_id=""):
         lines.append("dest=%s" % dest)
     if manifest_id:
         lines.append("manifest=%s" % manifest_id)
+    if quarantine_id:
+        lines.append("quarantine=%s" % quarantine_id)
     for r in results:
         lines.append("[%s] %s  %s" % ("OK" if r["ok"] else "FAIL", r["p"], r["msg"]))
     history.append_text(LOG_DIR, header, lines)
@@ -163,6 +175,7 @@ def write_log(mode, dest, results, freed, before, after, manifest_id=""):
             "mode": mode,
             "dest": dest or "",
             "manifestId": manifest_id,
+            "quarantineId": quarantine_id,
             "count": len(results),
             "ok": sum(1 for r in results if r["ok"]),
             "fail": sum(1 for r in results if not r["ok"]),
@@ -172,6 +185,49 @@ def write_log(mode, dest, results, freed, before, after, manifest_id=""):
             "items": [{"p": r["p"], "ok": r["ok"], "msg": r["msg"]} for r in results],
         },
     )
+
+
+# ---- 2.7 隔离区：执行后写索引（单点；失败不阻塞清理） ----
+
+
+def _quarantine_items(results):
+    items = []
+    for r in results or ():
+        if not isinstance(r, dict):
+            continue
+        p = r.get("p") or ""
+        try:
+            info = rules.classify(p) if p else {}
+        except Exception:
+            info = {}
+        items.append(
+            {
+                "p": p,
+                "ok": bool(r.get("ok")),
+                "size": r.get("size") or 0,
+                "level": info.get("level") or "",
+                "ruleId": info.get("ruleId") or "",
+                "msg": r.get("msg") or "",
+            }
+        )
+    return items
+
+
+def _record_quarantine(mode, source, root, results, manifest_id=""):
+    """写一条隔离区批次记录。任何异常都吞掉（审计失败不影响清理结果）。"""
+    try:
+        return quarantine.record(
+            LOG_DIR,
+            mode,
+            root,
+            _quarantine_items(results),
+            manifest_id=manifest_id,
+            ruleset_hash=(ruleset.info() or {}).get("hash") or "",
+            app_version=APP_VERSION,
+            source=source,
+        )
+    except Exception:
+        return ""
 
 
 # ---- 一键清理 / 自动清理 共用服务端单点（V4-R1 不变量 1：仅 safe） ----
@@ -290,9 +346,17 @@ def run_oneclick(mode):
     result["mode"] = mode
     result["manifestId"] = ""
     result["undoable"] = False
+    qid = _record_quarantine("recycle", mode, root, result.get("results"))
+    result["quarantineId"] = qid
 
     write_log(
-        mode, None, result["results"], result["freed"], result["freeBefore"], result["freeAfter"]
+        mode,
+        None,
+        result["results"],
+        result["freed"],
+        result["freeBefore"],
+        result["freeAfter"],
+        quarantine_id=qid,
     )
     return result, None
 
@@ -535,6 +599,22 @@ class Handler(BaseHTTPRequestHandler):
             )
         if u.path == "/api/trash/size":
             return self._json(actions.recycle_bin_size())
+        if u.path == "/api/quarantine":
+            q = parse_qs(u.query or "")
+            try:
+                limit = int((q.get("limit") or ["50"])[0])
+            except ValueError:
+                limit = 50
+            return self._json(quarantine.list_records(LOG_DIR, limit))
+        if u.path == "/api/quarantine/detail":
+            q = parse_qs(u.query or "")
+            qid = (q.get("id") or [""])[0]
+            if not quarantine.ID_RE.match(qid or ""):
+                return self._json({"error": "批次 ID 非法"}, 400)
+            d = quarantine.detail(LOG_DIR, qid)
+            if not d:
+                return self._json({"error": "隔离区记录不存在或已被清理"}, 404)
+            return self._json(d)
         if u.path == "/api/dup/status":
             return self._json(DUP.status())
         if u.path == "/api/dup/result":
@@ -607,6 +687,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_preview(body)
         if u.path == "/api/rehearsal":
             return self._post_rehearsal(body)
+        if u.path == "/api/quarantine/restore":
+            return self._post_quarantine_restore(body)
         if u.path == "/api/exec":
             return self._post_exec(body)
         if u.path == "/api/undo":
@@ -861,6 +943,44 @@ class Handler(BaseHTTPRequestHandler):
             )
         return self._json(rep)
 
+    def _post_quarantine_restore(self, body):
+        """一键还原（2.7）：不签发/不消费令牌；目标只取索引，冲突即拒绝。"""
+        qid = body.get("id") or ""
+        if not isinstance(qid, str) or not quarantine.ID_RE.match(qid):
+            return self._json({"error": "批次 ID 非法"}, 400)
+        items = body.get("items")
+        if items is not None and not isinstance(items, list):
+            return self._json({"error": "items 必须是路径数组"}, 400)
+        res = quarantine.restore(
+            LOG_DIR,
+            qid,
+            items=items,
+            user_home=USER_HOME,
+            registered=[r["path"] for r in CFG.get("roots") or []],
+        )
+        code = res.pop("code", 200)
+        if not res.get("ok"):
+            return self._json(res, code)
+        history.append(
+            LOG_DIR,
+            {
+                "mode": quarantine.RESTORE_MODE,
+                "quarantineId": qid,
+                "eventId": res.get("eventId") or "",
+                "count": len(res.get("results") or []),
+                "ok": res.get("okCount") or 0,
+                "fail": res.get("failCount") or 0,
+                "freed": 0,
+                "freedBySize": res.get("restoredBytes") or 0,
+                "version": APP_VERSION,
+                "items": [
+                    {"p": r.get("p"), "ok": r.get("ok"), "msg": r.get("msg")}
+                    for r in res.get("results") or []
+                ],
+            },
+        )
+        return self._json(res)
+
     def _post_exec(self, body):
         mode = body.get("mode") or "recycle"
         if mode not in ("recycle", "move", "permanent"):
@@ -886,6 +1006,8 @@ class Handler(BaseHTTPRequestHandler):
             history.prune_manifests(LOG_DIR)
         result["manifestId"] = manifest_id
         result["undoable"] = bool(manifest_id)
+        qid = _record_quarantine(mode, "exec", root, result.get("results"), manifest_id)
+        result["quarantineId"] = qid
 
         write_log(
             mode,
@@ -895,6 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
             result["freeBefore"],
             result["freeAfter"],
             manifest_id,
+            qid,
         )
         return self._json(result)
 
@@ -1273,6 +1396,7 @@ class Handler(BaseHTTPRequestHandler):
         after = dir_usage(root)["free"]
         freed = max(0, after - before)
         write_log("dup", "", results, freed, before, after)
+        qid = _record_quarantine("recycle", "dup", root, results)
         return self._json(
             {
                 "results": results,
@@ -1282,6 +1406,7 @@ class Handler(BaseHTTPRequestHandler):
                 "freeBefore": before,
                 "freeAfter": after,
                 "undoable": False,
+                "quarantineId": qid,
                 "recycleHint": "已移入回收站，可从系统回收站还原",
             }
         )
