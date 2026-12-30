@@ -22,7 +22,7 @@ if sys.version_info < (3, 9):
     sys.exit(1)
 
 APP_NAME = "AppData 磁盘清理助手"
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 BUILD = "2026-12-23"
 
 import cli  # noqa: E402  —— 1.6 命令行入口（顶层导入确保 PyInstaller 收进包）
@@ -462,6 +462,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # 2.8 零网络边界由浏览器强制：页面只能加载本机同源资源，
+        # 任何误写的外部地址都会被拦下（不是「我们承诺不发请求」而是「发不出去」）。
+        # style-src 保留 'unsafe-inline'：现有界面有大量内联 style 属性。
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        )
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -546,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
                     "dest": CFG["dest"],
                     # V4-R5：空间预警阈值由配置单点下发，前端不另设默认值
                     "warnGB": CFG.get("warnGB", config.DEFAULTS["warnGB"]),
+                    # 2.8 外观主题：前端据此在 boot 阶段定下 data-theme
+                    "theme": CFG.get("theme", config.DEFAULTS["theme"]),
                     "configPath": CFG_PATH,
                     "customRules": rules.user_rule_count(),
                     "ruleset": ruleset.info(),

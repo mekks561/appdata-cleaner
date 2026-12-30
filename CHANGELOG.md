@@ -1,5 +1,19 @@
 # 更新记录
 
+## 2.8.0 — 2026-12-30（外观主题：token 化 + 四套主题 + 离线边界机器化）
+
+把「界面长什么样」从散落的硬编码色值收敛为一套主题 token，并让「不联网」第一次变成机器可验证的断言。判定规则、删除链路、令牌、信任边界与 G1–G6 全部不变。
+
+- `static/style.css` 顶部建立三层 token：语义色（`--bg/--card/--accent/--danger/--warn/--ok/--sys/--purple` 等，既有 16 个变量名**一个未改**，新增 `--surface/--line/--row-hover/--thead/--overlay/--shadow-*/--bar-*/--trend-*` 等）、形状（`--r-xs..--r-lg/--r-pill`）、间距（`--sp-1..6`、`--ctl-h`）。`:root` 外 67 处硬编码色值全部归位，8 种圆角收敛为 4 档；顺手补上**被引用 4 次却从未定义**的 `--line`（此前这几处分隔线退化成 `currentColor`）。
+- 内置四套主题：`auto`（跟随系统，默认，用 `@media (prefers-color-scheme: dark)` 实现，首帧即正确、不闪白）、`light`（与 2.7 一致的浅色基线）、`dark`、`hc`（高对比：纯黑白、2px 边框、关闭 `backdrop-filter` 与半透明、状态标签改「颜色 + 边框」双通道）。每套主题显式声明 `color-scheme` 与 `accent-color`，原生 `select`/滚动条/复选框跟着走。
+- `config.json` 新增顶层 `"theme": "auto"`（`core/config.py: DEFAULTS` + `THEMES` 白名单 + `_validate_theme`）。非法值**降级为警告并回退 auto**（与坏根同口径），绝不让配色写错把设置页保存或服务启动拦下来；老配置缺该键走默认值，无需迁移。`/api/info` 下发 `theme`，前端 boot 阶段即对齐。
+- 切换入口两处：设置页新增「外观」小节（四张 `.radio` 卡片，点选即时生效、随「保存设置」落盘）；顶栏版本号右侧新增独立 `◐` 按钮循环切换并立即落盘。**快捷切换必须回传整份配置**——`POST /api/config` 是整份覆盖语义，只发 `{theme}` 会把 port/dest/dup/autoClean/warnGB/rules 重置成默认值。
+- 图表配色去 JS 化：`renderChart()` 不再持有颜色表（原先 4 个硬编码色），改由 `.fill.safe/.suspect/.data/.protected` 类决定；趋势 SVG 的 `fill`/`stroke` 改为 `.trend-line/.trend-area/.trend-grid/.trend-axis/.trend-dot/.trend-label` 类；跳转高亮由内联 `outline` 改为 `tr.row-flash`。切主题无需重绘。
+- 新增 CSP 响应头（`server.py::_send`）：`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`。零网络从「我们承诺不发请求」升级为「浏览器不允许发」。
+- 新增门禁 **C8 静态资源零外链**：扫描 `static/` 下的外部 URL、`@import`、`@font-face`、非 `data:` 的 `url()`，并核对四套主题块与 `config.THEMES` / `DEFAULTS["theme"]` 收敛；门禁自检新增两条破坏用例（引入外链、主题块缺失）。
+- 测试：`tests/test_config.py` 增加主题校验/兼容用例，`tests/test_warn.py` 增加 `/api/info` 与实际配置的 `theme` 一致性断言。
+- 边界：不引入任何 UI 框架/CSS 重置库/Web Components，不引 webfont，不新增静态文件与路由（主题块并入 `style.css`，`AppDataCleaner.spec` 与发布清单口径不变），不迁移 164+69 处内联 `style` 属性，不重命名既有 16 个 CSS 变量。方案与取舍见 `PLAN-2.8.md`。
+
 ## 2.7.0 — 2026-12-30（隔离区索引 + 一键还原）
 
 把「删得回」补完整：执行之后系统留下可回查、可一键取回的记录。删除链路、令牌、信任边界与 G1–G6 全部不变。

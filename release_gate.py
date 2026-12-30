@@ -125,7 +125,19 @@ GATE_FUNCS = (
     "test_g6_explicit_confirm",
 )
 
-PLAN_FILES = ("PLAN-2.5.md", "PLAN-2.6.md", "PLAN-2.7.md", "PLAN-2.7-C-EVAL.md")
+PLAN_FILES = (
+    "PLAN-2.5.md",
+    "PLAN-2.6.md",
+    "PLAN-2.7.md",
+    "PLAN-2.7-C-EVAL.md",
+    "PLAN-2.8.md",
+)
+
+# 2.8 外观主题：静态资源必须零外链、零 webfont，且四套主题块齐全
+THEME_IDS = ("auto", "light", "dark", "hc")
+STATIC_ASSETS = ("index.html", "style.css", "app.js")
+EXTERNAL_REF_RE = re.compile(r"https?://|//[A-Za-z0-9.-]+\.[A-Za-z]{2,}/|@import|@font-face", re.I)
+CSS_URL_RE = re.compile(r"url\(\s*['\"]?([^)'\"]*)")
 
 
 # ---------------- 基础读取 ----------------
@@ -368,6 +380,74 @@ def check_static_security(root):
     )
 
 
+# ---------------- C8 静态资源零外链（2.8） ----------------
+
+
+def check_static_assets(root):
+    """界面资源必须完全自包含：零外部地址、零 @import、零 webfont。
+
+    这是「离线本地运行」在资源层的可执行断言；配合 server.py 的 CSP 头，
+    把「不联网」从口头约定变成机器可验证的事实。
+    """
+    bad = []
+    sdir = os.path.join(root, "static")
+    if not os.path.isdir(sdir):
+        return False, ["static/ 目录缺失"]
+    present = [n for n in STATIC_ASSETS if os.path.isfile(os.path.join(sdir, n))]
+    for n in ("index.html", "style.css"):
+        if n not in present:
+            bad.append("static/%s 缺失（界面资源不完整）" % n)
+    if not present:
+        return False, bad or ["static/ 下没有任何界面资源"]
+
+    for n in present:
+        text = _read(root, "static/" + n)
+        for m in EXTERNAL_REF_RE.finditer(text):
+            line = text[: m.start()].count("\n") + 1
+            bad.append("static/%s:%d 出现外部引用（%s）" % (n, line, m.group(0)))
+        for m in CSS_URL_RE.finditer(text):
+            v = m.group(1).strip()
+            if v and not v.startswith("data:"):
+                line = text[: m.start()].count("\n") + 1
+                bad.append("static/%s:%d url() 指向外部/本地资源（%s）" % (n, line, v))
+
+    try:
+        css = _read(root, "static/style.css")
+    except OSError:
+        css = ""
+    for t in THEME_IDS:
+        if ('data-theme="%s"' % t) not in css:
+            bad.append('style.css 缺少主题块 data-theme="%s"' % t)
+
+    try:
+        cfg = _read(root, "core/config.py")
+    except OSError:
+        bad.append("core/config.py 缺失，无法核对 theme 枚举")
+    else:
+        m = re.search(r'"theme"\s*:\s*"([A-Za-z]+)"', cfg)
+        if not m:
+            bad.append("core/config.py DEFAULTS 缺 theme 默认值")
+        elif m.group(1) not in THEME_IDS:
+            bad.append("core/config.py theme 默认值 %r 不在白名单内" % m.group(1))
+        wl = re.search(r"THEMES\s*=\s*\(([^)]*)\)", cfg)
+        if not wl:
+            bad.append("core/config.py 缺 THEMES 白名单常量")
+        else:
+            got = tuple(re.findall(r'"([a-z]+)"', wl.group(1)))
+            if got != THEME_IDS:
+                bad.append("core/config.py THEMES=%r，期望 %r" % (got, THEME_IDS))
+    return (
+        not bad,
+        (
+            bad
+            or [
+                "界面资源零外链 / 零 @import / 零 webfont；%d 套主题块齐全（%s）"
+                % (len(THEME_IDS), " / ".join(THEME_IDS))
+            ]
+        ),
+    )
+
+
 # ---------------- C4 文档同步 ----------------
 
 
@@ -415,6 +495,7 @@ def check_docs(root):
         "release_gate.py",
         "PLAN-2.6.md",
         "PLAN-2.7.md",
+        "PLAN-2.8.md",
     ):
         if token not in rd:
             bad.append("文件说明缺 %s" % token)
@@ -543,6 +624,16 @@ def _skeleton(root):
     files = {
         "server.py": 'APP_VERSION = "%s"\n' % ver,
         "static/index.html": '<button class="ver">v%s</button>\n' % ver,
+        # C8 基线：四套主题块齐全、零外链、零 webfont
+        "static/style.css": (
+            ":root{--bg:#f6f7f9}\n"
+            ':root[data-theme="auto"]{--bg:#f6f7f9}\n'
+            ':root[data-theme="light"]{--bg:#ffffff}\n'
+            ':root[data-theme="dark"]{--bg:#16181d}\n'
+            ':root[data-theme="hc"]{--bg:#000000}\n'
+        ),
+        "core/config.py": 'DEFAULTS = {"theme": "auto"}\n'
+        'THEMES = ("auto", "light", "dark", "hc")\n',
         "启动工具.bat": "title AppData Disk Cleaner v%s\n" % ver,
         "以管理员身份启动.bat": "title AppData Disk Cleaner v%s (Administrator)\n" % ver,
         "README.md": (
@@ -553,7 +644,7 @@ def _skeleton(root):
             "## 测试\n\npython run_tests.py\n\n"
             "core/roots.py core/guide.py core/rulepkg.py core/ruleset.py "
             "core/data/rules-builtin.json core/quarantine.py "
-            "release_gate.py PLAN-2.6.md PLAN-2.7.md\n" % ver
+            "release_gate.py PLAN-2.6.md PLAN-2.7.md PLAN-2.8.md\n" % ver
         ),
         "CHANGELOG.md": "# 更新记录\n\n## %s — 2026-11-12（收口）\n\n- x\n" % ver,
         "run_tests.py": "from tests import test_gate, test_release_gate\n"
@@ -643,6 +734,7 @@ def self_test():
         ("C2 门禁矩阵在册", check_gate_suite),
         ("C3 静态安全面", check_static_security),
         ("C4 文档同步", check_docs),
+        ("C8 静态资源零外链", check_static_assets),
         ("C7 发布清单", check_manifest),
     ]
     results = []
@@ -749,6 +841,20 @@ def self_test():
         results.append(("破坏⑥b规则集加载器注入网络被拦下", not ok, ["期望 FAIL"]))
         _write(repo, "core/ruleset.py", rpy_orig)
 
+        # 破坏 6c：界面资源引入外部样式 → C8 拒绝（离线边界被破坏）
+        css_orig = _read(repo, "static/style.css")
+        _write(repo, "static/style.css", css_orig + "@import url(https://cdn.example/x.css);\n")
+        ok, _ = check_static_assets(repo)
+        results.append(("破坏⑥c静态资源引入外链被拦下", not ok, ["期望 FAIL"]))
+        _write(repo, "static/style.css", css_orig)
+
+        # 破坏 6d：主题块缺失 → C8 拒绝（配置/样式漂移）
+        broken_css = css_orig.replace('[data-theme="hc"]', '[data-theme="hcX"]')
+        _write(repo, "static/style.css", broken_css)
+        ok, _ = check_static_assets(repo)
+        results.append(("破坏⑥d主题块缺失被拦下", not ok, ["期望 FAIL"]))
+        _write(repo, "static/style.css", css_orig)
+
         # 破坏 7：PLAN 文档缺失
         p = os.path.join(repo, "PLAN-2.5.md")
         os.rename(p, p + ".bak")
@@ -819,6 +925,7 @@ def main():
         ("C2 门禁矩阵在册", check_gate_suite),
         ("C3 静态安全面", check_static_security),
         ("C4 文档同步", check_docs),
+        ("C8 静态资源零外链", check_static_assets),
     ]
     if not args.no_smoke:
         checks.append(("C5 双形态产物", check_dual_smoke))

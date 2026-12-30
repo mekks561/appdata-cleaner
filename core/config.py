@@ -25,10 +25,16 @@ DEFAULTS = {
     "autoClean": {"enabled": False, "interval": "daily", "hour": 12},
     # V4-R5 空间预警：AppData 总量超过该阈值（GB）时在结果页顶部提示；0 = 关闭
     "warnGB": 10,
+    # 2.8 外观主题：auto（跟随系统）/ light / dark / hc（高对比）。
+    # 只存「选择结果」，不存路径或外部地址 —— 主题资源随包本地分发。
+    "theme": "auto",
     "rules": [],
     # 1.9 多根目录：空表 = 只有内置默认根（home\AppData），不写进配置
     "roots": [],
 }
+
+# 主题白名单：与 static/style.css 的主题块、前端 THEMES 一一对应
+THEMES = ("auto", "light", "dark", "hc")
 
 SEG_RE = re.compile(r"^[a-z0-9][a-z0-9 _\-.]{0,63}$")
 MAX_RULES = 64
@@ -115,6 +121,18 @@ def _validate_warn_gb(v):
     if not (0 <= v <= 10000):
         return None, "必须是 0-10000 的整数（0 = 关闭预警）"
     return v, None
+
+
+def _validate_theme(v):
+    """外观主题（2.8）。非法值不阻断保存：配色错不该让整份设置存不下去。"""
+    if v is None:
+        return DEFAULTS["theme"], None
+    if not isinstance(v, str):
+        return None, "theme 必须是字符串"
+    t = v.strip().lower()
+    if t not in THEMES:
+        return None, "theme 只支持 %s" % " / ".join(THEMES)
+    return t, None
 
 
 def _validate_rules(v):
@@ -218,6 +236,15 @@ def validate(raw):
         cfg["warnGB"] = DEFAULTS["warnGB"]
     else:
         cfg["warnGB"] = warn
+
+    # 2.8 外观主题：坏值降级为警告 + 回退 auto（与坏根同口径）——
+    # 配色写错不该让整份设置保存失败，更不该把服务拦在门外。
+    theme, theme_err = _validate_theme(raw.get("theme", DEFAULTS["theme"]))
+    if theme_err:
+        warnings.append("%s，已回退 %s" % (theme_err, DEFAULTS["theme"]))
+        cfg["theme"] = DEFAULTS["theme"]
+    else:
+        cfg["theme"] = theme
 
     rules_out, rule_errors = _validate_rules(raw.get("rules") or [])
     # 规则错误按硬错误处理：保存接口必须 400 拒绝，不能静默丢掉用户

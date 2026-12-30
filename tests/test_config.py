@@ -5,6 +5,7 @@
     python tests/test_config.py
 """
 
+import json
 import os
 import shutil
 import sys
@@ -56,6 +57,25 @@ def run():
         ok_cfg, errs, _w = config.validate({"dest": r"E:\MyBackup"})
         c.eq("合法 dest 通过", ok_cfg["dest"], os.path.normpath(r"E:\MyBackup"))
         c.eq("合法 dest 无错误", errs, [])
+
+        # —— validate：外观主题（2.8）——
+        c.eq("默认主题跟随系统", config.DEFAULTS["theme"], "auto")
+        c.eq("主题白名单四值", tuple(config.THEMES), ("auto", "light", "dark", "hc"))
+        for t in ("auto", "light", "dark", "hc", "DARK", " hc "):
+            cfg_t, errs_t, _w = config.validate({"theme": t})
+            c.eq("合法主题 %r 无错误" % (t,), errs_t, [])
+            c.eq("合法主题 %r 规范化" % (t,), cfg_t["theme"], t.strip().lower())
+        for bad in ("black", "", 1, True, []):
+            cfg_t, errs_t, warns_t = config.validate({"theme": bad})
+            c.eq("非法主题 %r 不产生硬错误" % (bad,), errs_t, [])
+            c.eq("非法主题 %r 回退 auto" % (bad,), cfg_t["theme"], "auto")
+            c.ok("非法主题 %r 给出警告" % (bad,), any("theme" in w for w in warns_t), warns_t)
+        cfg_t, errs_t, warns_t = config.validate({"theme": None})
+        c.eq("theme 显式为 null 视为缺省", cfg_t["theme"], "auto")
+        c.eq("theme 为 null 不告警", warns_t, [])
+        cfg_t, errs_t, _w = config.validate({})
+        c.eq("缺 theme 字段用默认值", cfg_t["theme"], "auto")
+        c.eq("缺 theme 不产生错误", errs_t, [])
 
         # —— validate：自定义规则 ——
         _, _cfg, w = (None, None, None)
@@ -144,6 +164,18 @@ def run():
         cfg_l, _w = config.load(tmp)
         c.eq("保存后回读端口", cfg_l["port"], 8900)
         c.eq("保存后回读规则", len(cfg_l["rules"]), 1)
+
+        # —— 2.8 主题：旧配置无该键 → 默认；保存 / 回读闭环 ——
+        with open(config.config_path(tmp), "w", encoding="utf-8") as f:
+            json.dump({"port": 8765, "dest": r"E:\B"}, f)
+        cfg_old, _w = config.load(tmp)
+        c.eq("旧配置补默认主题", cfg_old["theme"], "auto")
+        cfg_t2, errs_t2, _w2 = config.validate({"theme": "dark", "port": 8903})
+        c.eq("主题保存前校验无错误", errs_t2, [])
+        c.eq("save 主题无错误", config.save(tmp, cfg_t2), None)
+        cfg_rt, _w3 = config.load(tmp)
+        c.eq("保存后回读主题", cfg_rt["theme"], "dark")
+        c.eq("保存后回读端口（主题未串味）", cfg_rt["port"], 8903)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return c.report()

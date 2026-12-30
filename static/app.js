@@ -40,6 +40,7 @@ const state = {
   rehearsal: null,
   dup: { groups: [], loaded: false, chosen: new Set(), keep: {}, partial: false, busy: false },
   bigView: "file",
+  theme: "auto",
 };
 
 function fmt(n){
@@ -67,6 +68,54 @@ async function api(path, body){
   return j;
 }
 
+/* ---------- 外观主题（2.8）----------
+   主题值只落到 <html data-theme>，配色全部由 style.css 的 token 决定：
+   切换零刷新、零请求；config.json 是唯一真值，界面只做即时预览。 */
+const THEMES = ["auto", "light", "dark", "hc"];
+const THEME_TEXT = { auto: "跟随系统", light: "浅色", dark: "深色", hc: "高对比" };
+
+function applyTheme(name){
+  const t = THEMES.includes(name) ? name : "auto";
+  document.documentElement.setAttribute("data-theme", t);
+  state.theme = t;
+  if (state.config) state.config.theme = t;
+  $$("#themeRow .radio").forEach(r => {
+    const on = r.dataset.themeOpt === t;
+    r.classList.toggle("on", on);
+    const input = r.querySelector("input");
+    if (input) input.checked = on;
+  });
+  const btn = $("#btnTheme");
+  if (btn) btn.title = `切换外观（当前：${THEME_TEXT[t]}）`;
+  return t;
+}
+
+/* 顶栏快捷切换：立即生效 + 立即落盘。
+   注意不能只 POST {theme}：/api/config 是整份覆盖语义，缺字段会回落默认值。 */
+async function cycleTheme(){
+  const prev = state.theme;
+  const next = THEMES[(THEMES.indexOf(prev) + 1) % THEMES.length];
+  applyTheme(next);
+  toast("外观：" + THEME_TEXT[next]);
+  const base = state.config || {};
+  try {
+    const r = await api("/api/config", {
+      theme: next,
+      port: base.port,
+      dest: base.dest,
+      dup: base.dup,
+      autoClean: base.autoClean,
+      warnGB: base.warnGB,
+      rules: base.rules || [],
+    });
+    state.config = r.config;
+    applyTheme(r.config.theme);
+  } catch(e){
+    applyTheme(prev);                       // 落盘失败就退回上一个主题，不留假状态
+    toast("外观保存失败：" + e.message);
+  }
+}
+
 /* ---------- 初始化 ---------- */
 async function init(){
   try {
@@ -74,6 +123,7 @@ async function init(){
     state.about = info;
     state.version = info.version || "";
     state.build = info.build || "";
+    applyTheme(info.theme);              // 首帧之后立刻对齐配置里的主题（auto 已由 CSS 兜底）
     $("#verBtn").textContent = "v" + state.version;
     document.title = `AppData 磁盘清理助手 v${state.version}`;
     state.root = info.root;
@@ -600,14 +650,13 @@ function renderChart(){
   const top = state.hot.slice(0, 12);
   if (!top.length){ $("#chart").innerHTML = '<div class="empty-state" style="padding:24px 0">扫描后显示</div>'; return; }
   const max = top[0].s || 1;
-  const colors = {safe:"#22c55e", suspect:"#f59e0b", data:"#2563eb", protected:"#9ca3af"};
   $("#chart").innerHTML = top.map(x => {
     const w = Math.max(2, (x.s || 0) / max * 100);
     const name = x.n.length > 24 ? x.n.slice(0, 23) + "…" : x.n;
     const cls = (x.level || x.cat) || "data";
     return `<div class="row" data-jump="${esc(x.p)}" title="${esc(x.p)}${x.note ? "\n" + esc(x.note) : ""}">
       <div class="lab"><span>${esc(name)}</span><span>${fmt(x.s)}</span></div>
-      <div class="track"><div class="fill" style="width:${w}%;background:${colors[cls] || "#2563eb"}"></div></div>
+      <div class="track"><div class="fill ${esc(cls)}" style="width:${w}%"></div></div>
     </div>`;
   }).join("");
 }
@@ -854,16 +903,16 @@ async function renderTrend(){
   const pts = days.map((d, i) => `${px(i).toFixed(1)},${py(d.freed).toFixed(1)}`).join(" ");
   const area = `${P},${H - P} ` + pts + ` ${W - P},${H - P}`;
   const ticks = [0, 7, 14, 21, 29].map(i =>
-    `<text x="${px(i)}" y="${H - 1}" font-size="10" fill="#888" text-anchor="middle">${days[i] ? days[i].date : ""}</text>`).join("");
+    `<text x="${px(i)}" y="${H - 1}" class="trend-axis" text-anchor="middle">${days[i] ? days[i].date : ""}</text>`).join("");
   const maxDay = days.reduce((a, b) => b.freed >= (a.freed || 0) ? b : a, days[0] || null);
   const dot = maxDay && maxDay.freed > 0
-    ? `<circle cx="${px(days.indexOf(maxDay))}" cy="${py(maxDay.freed)}" r="3.5" fill="#185FA5"/>
-       <text x="${px(days.indexOf(maxDay))}" y="${py(maxDay.freed) - 7}" font-size="11" fill="#0C447C" text-anchor="middle">${fmt(maxDay.freed)}</text>`
+    ? `<circle cx="${px(days.indexOf(maxDay))}" cy="${py(maxDay.freed)}" r="3.5" class="trend-dot"/>
+       <text x="${px(days.indexOf(maxDay))}" y="${py(maxDay.freed) - 7}" class="trend-label" text-anchor="middle">${fmt(maxDay.freed)}</text>`
     : "";
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block" role="img" aria-label="近30天清理趋势">
-    <polygon points="${area}" fill="rgba(24,95,165,0.12)"/>
-    <polyline points="${pts}" fill="none" stroke="#185FA5" stroke-width="1.8" stroke-linejoin="round"/>
-    <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#ccc" stroke-width="0.5"/>
+    <polygon points="${area}" class="trend-area"/>
+    <polyline points="${pts}" class="trend-line"/>
+    <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" class="trend-grid"/>
     ${ticks}${dot}</svg>`;
 }
 
@@ -1202,6 +1251,7 @@ async function loadConfig(){
   $("#cfgDupMin").value = (r.config.dup || {}).minSizeMB;
   $("#cfgDupBudget").value = (r.config.dup || {}).hashBudgetSec;
   $("#cfgWarnGB").value = r.config.warnGB ?? 10;
+  applyTheme(r.config.theme);
   const ac = r.config.autoClean || {};
   $("#cfgAutoOn").checked = !!ac.enabled;
   $("#cfgAutoInterval").value = ac.interval || "daily";
@@ -1307,9 +1357,11 @@ async function saveConfig(){
         hour: parseInt($("#cfgAutoHour").value, 10),
       },
       warnGB: isNaN(warnGB) ? 10 : warnGB,
+      theme: state.theme,
       rules,
     });
     state.config = r.config;
+    applyTheme(r.config.theme);
     if (state.about) state.about.warnGB = r.config.warnGB;
     renderWarn();
     msg.innerHTML = `<span style="color:var(--ok)">已保存 · ${r.customRules} 条自定义规则已生效</span>` +
@@ -1642,12 +1694,19 @@ document.addEventListener("click", e => {
     const p = jump.dataset.jump;
     switchTab("hot");
     const row = document.querySelector(`tr[data-path="${CSS.escape(p)}"]`);
-    if (row){ row.scrollIntoView({block:"center", behavior:"smooth"}); row.style.outline = "2px solid #2563eb"; setTimeout(() => row.style.outline = "", 1200); }
+    if (row){
+      row.scrollIntoView({block:"center", behavior:"smooth"});
+      row.classList.add("row-flash");
+      setTimeout(() => row.classList.remove("row-flash"), 1200);
+    }
     return;
   }
 
   const radio = e.target.closest("#modeRow .radio");
   if (radio){ setMode(radio.dataset.mode); return; }
+
+  const themeOpt = e.target.closest("#themeRow .radio");
+  if (themeOpt){ applyTheme(themeOpt.dataset.themeOpt); return; }
 
   const chip = e.target.closest("#chips .chip");
   if (chip){
@@ -1778,6 +1837,7 @@ $("#btnRefresh").addEventListener("click", async () => {
   } catch(e){ toast(e.message); }
 });
 $("#verBtn").addEventListener("click", openAbout);
+$("#btnTheme").addEventListener("click", cycleTheme);
 $("#btnPreview").addEventListener("click", openPreview);
 $("#btnPreview2").addEventListener("click", openPreview);
 $("#btnExport").addEventListener("click", exportCSV);

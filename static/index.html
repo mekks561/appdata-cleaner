@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -11,7 +11,9 @@
 
   <header>
     <div class="brand"><span class="logo">C</span>AppData 磁盘清理助手
-      <button class="ver" id="verBtn" title="查看版本与运行环境">v2.7.0</button>
+      <button class="ver" id="verBtn" title="查看版本与运行环境">v2.8.0</button>
+      <button class="themebtn" id="btnTheme" title="切换外观（跟随系统 / 浅色 / 深色 / 高对比）"
+              aria-label="切换外观">◐</button>
     </div>
     <div class="spacer"></div>
     <div class="netinfo" id="netinfo"></div>
@@ -235,6 +237,29 @@
 
       <div class="tablewrap" id="setWrap" style="display:none">
         <div class="settings" style="padding:4px 6px">
+          <h3>外观</h3>
+          <div class="hint" style="font-size:12px;color:var(--muted);line-height:1.8;margin-bottom:10px;max-width:720px">
+            主题随安装包本地分发，不联网、不加载外部样式；点选即时生效，保存后记入 config.json。
+          </div>
+          <div class="theme-row" id="themeRow">
+            <label class="radio" data-theme-opt="auto">
+              <input type="radio" name="theme" value="auto">
+              <div><div class="t">跟随系统</div><div class="d">系统深色时自动切深色（默认）</div></div>
+            </label>
+            <label class="radio" data-theme-opt="light">
+              <input type="radio" name="theme" value="light">
+              <div><div class="t">浅色</div><div class="d">与旧版一致的浅色界面</div></div>
+            </label>
+            <label class="radio" data-theme-opt="dark">
+              <input type="radio" name="theme" value="dark">
+              <div><div class="t">深色</div><div class="d">夜间与长时间操作更省眼</div></div>
+            </label>
+            <label class="radio" data-theme-opt="hc">
+              <input type="radio" name="theme" value="hc">
+              <div><div class="t">高对比</div><div class="d">纯黑白，低视力 / 投影 / 远程桌面</div></div>
+            </label>
+          </div>
+
           <h3>基础设置</h3>
           <div class="field" style="max-width:560px"><label>移动模式的默认目标文件夹（不能是系统目录或盘符根）</label>
             <input class="txt" id="cfgDest" spellcheck="false"></div>

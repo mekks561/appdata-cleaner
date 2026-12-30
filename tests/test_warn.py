@@ -80,6 +80,21 @@ def test_api(c):
     st4, info2 = get("/api/info")
     c.eq("拒绝后阈值未被改写", info2.get("warnGB"), info.get("warnGB"))
 
+    # 2.8 外观主题：/api/info 与 /api/config 必须一致，且取值落在白名单内
+    c.ok("/api/info 下发 theme", info.get("theme") in config.THEMES, info.get("theme"))
+    c.eq(
+        "接口两处主题一致",
+        info.get("theme"),
+        (cfg.get("config") or {}).get("theme"),
+    )
+    st5, cfg2 = get("/api/config")
+    c.eq("/api/config 读取 200", st5, 200)
+    c.ok(
+        "配置里的主题合法",
+        (cfg2.get("config") or {}).get("theme") in config.THEMES,
+        (cfg2.get("config") or {}).get("theme"),
+    )
+
 
 def run():
     c = Checker("空间预警阈值 (1.4 R5)")
