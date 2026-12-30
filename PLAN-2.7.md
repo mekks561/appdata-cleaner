@@ -382,3 +382,23 @@
 ## 10. 与 C 语言的关系（不引入）
 
 按 `PLAN-2.7-C-EVAL.md` 的结论：本版**不接任何 C/C++ 引擎**，不做 PoC 编译，也不新增工具链与 CI 编译步骤。只采纳其 §16 的建议 —— 先把「全深度体积索引」（§4.7-B）与「分片本地聚合降锁」（§4.7-A）这两件纯 Python 的事做掉，用实测数据决定 2.8 是否还值得谈 C。判定/规则/删除/授权全部继续留在 Python，`core/ruleset.py` 与 `core/actions.py` 不在本版动任何一行。
+
+## 11. 发版载体（2026-12-30）
+
+- tag `v2.7.0` → 提交 `fe553b5`（main，2026-12-30）；CI `52688599071` **success**。
+- Release `https://github.com/mekks561/appdata-cleaner/releases/tag/v2.7.0`（非 draft、非 prerelease）。
+- Release 资产 **3 个**，上传回环校验通过（API digest、本地文件与 `release.json` 三方 SHA256 一致）：
+
+| 资产 | 大小（字节） | SHA256 |
+|---|---|---|
+| `AppDataCleaner.exe` | 14,183,969 | `9a0052322038b6c9afb53d0e258d4332ba964f1489398a098296584b831061c6` |
+| `AppDataCleaner-Setup-2.7.0.exe` | 13,490,695 | `e84b176bdb1e3cce6891a3e4aed0bedd01475636b75de9c8a66781b16ff959d9` |
+| `release.json` | 422 | `d630bd7db858a1ab8145ae18722fddb499626180fb8311381ea938066d9c9edf` |
+
+**发布过程中修掉的两个存量缺陷**（都属「发给用户的代码没变、工程链路坏了」，产物无需重建）：
+
+1. **CI 覆盖率跌破门槛**：`qa/test_groups.py` 只注册了 22 个组，`test_report` 与 `test_quarantine` 漏注册 → CI 实际没跑这两组，总覆盖率 70% < `fail-under=75`。修复见 `e7e0d04`（补齐两组并按 `run_tests.py` 顺序排列，同时给 `test_group_order_matches_run_tests` 加**反向校验**，之后覆盖率 79%、quarantine 77%、report 96%）。该漏注册在 2.6.0 就已存在（其 CI 也是红的）。
+2. **CI 构建漏打包 `core/data`**：2.6 把内置规则剥离成数据文件后，`gate.yml` 的 PyInstaller 步骤没同步 `--add-data "core/data;core/data"`，CI 产出的冻结 exe 启动即 `RulesetError` 退出 2，C5「双形态 `--version`」必然失败。修复见 `fe553b5`（与 `build_exe.bat` 对齐）。
+
+因此 tag 在 release 创建后随这两笔修复**前移**（`e8ff6ac` → `fe553b5`，发布数分钟内、零下载）：运行时代码在两个提交间**完全一致**（只动 `qa/test_groups.py` 与 `.github/workflows/gate.yml`），本地构建的三个资产仍是同一份运行时代码的产物，SHA256 不变。本节回写只改文档，随后的文档提交不改变任何行为。
+
