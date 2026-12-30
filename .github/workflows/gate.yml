@@ -38,7 +38,7 @@ jobs:
 
       - name: 构建 exe
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --name AppDataCleaner --add-data "static;static" --exclude-module tests --collect-all pythonnet --collect-all webview --collect-all clr_loader server.py
+          python -m PyInstaller --noconfirm --clean --onefile --name AppDataCleaner --add-data "static;static" --add-data "core/data;core/data" --exclude-module tests --collect-all pythonnet --collect-all webview --collect-all clr_loader server.py
 
       - name: 生成发版产物清单
         run: python tools/release_manifest.py
