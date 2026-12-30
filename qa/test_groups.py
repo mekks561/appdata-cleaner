@@ -27,7 +27,9 @@ from tests import (
     test_m1,
     test_m3,
     test_parallel,
+    test_quarantine,
     test_release_gate,
+    test_report,
     test_roots,
     test_rulepkg,
     test_rules,
@@ -56,7 +58,9 @@ GROUPS = [
     test_ext,
     test_cli,
     test_gui,
+    test_report,
     test_roots,
+    test_quarantine,
     test_release_gate,
 ]
 
@@ -74,3 +78,11 @@ def test_group_order_matches_run_tests():
     text = src.read_text(encoding="utf-8")
     missing = [n for n in GROUP_NAMES if ("%s.run()" % n) not in text]
     assert not missing, "run_tests.py 未注册这些组：%s" % missing
+
+    # 反向也要对齐：run_tests.py 里有、这里漏掉的组，CI 覆盖率会因为整组不跑而掉档
+    listed = [ln for ln in text.splitlines() if "results.append(test_" in ln]
+    in_run_tests = [
+        "test_" + ln.split("results.append(test_")[1].split(".run()")[0] for ln in listed
+    ]
+    uncovered = [n for n in in_run_tests if n not in GROUP_NAMES]
+    assert not uncovered, "qa/test_groups.py 缺少这些组（CI 不会跑到）：%s" % uncovered
